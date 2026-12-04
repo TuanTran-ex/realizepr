@@ -1,0 +1,44 @@
+{
+  "name": "realizepr",
+  "version": "0.1.0",
+  "description": "Turn a GitHub pull request into a readable, explained review page. Zero dependencies.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "realizepr": "bin/hub"
+  },
+  "files": [
+    "bin",
+    "ci",
+    "agent",
+    "locales",
+    "examples",
+    "docs/CI.md",
+    "docs/ADOPTING.md",
+    "docs/vi",
+    "*.mjs",
+    "*.client.js",
+    "style.css",
+    "AUTHORING.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "SECURITY.md",
+    "TRADEMARK.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "code-review",
+    "pull-request",
+    "github",
+    "review",
+    "llm"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

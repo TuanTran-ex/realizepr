@@ -1,0 +1,47 @@
+# Installed by `realizepr init --ci`. Builds a static review page for each pull request and links it in one comment.
+name: realizepr
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review-page:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i -g __PACKAGE__@__VERSION__
+      - name: Export the review page
+        id: export
+        run: |
+          set +e
+          realizepr export "$GITHUB_REPOSITORY" "$PR_NUMBER" --out realizepr-page.html
+          status=$?
+          if [ "$status" -eq 3 ]; then echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$status" -eq 0 ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
+      - name: Remind that the review page is optional
+        if: steps.export.outputs.found == 'false'
+        run: realizepr ci-missing
+      - name: Check the page is complete
+        if: steps.export.outputs.found == 'true'
+        run: realizepr check "$GITHUB_REPOSITORY" "$PR_NUMBER"
+      - uses: actions/upload-artifact@v4
+        if: steps.export.outputs.found == 'true'
+        with:
+          name: realizepr-pr-${{ github.event.pull_request.number }}
+          path: realizepr-page.html
+      - name: Link the page on the pull request
+        if: steps.export.outputs.found == 'true'
+        run: |
+          files="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json files --jq '.files | length')"
+          realizepr ci-comment --url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts" --files "$files"

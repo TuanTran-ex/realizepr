@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "repo": "acme/widgets",
+  "pr": 12,
+  "summary": "Webhook deliveries now retry up to three times with a growing delay instead of failing on the first network error. Customers stop losing events during short outages. Nothing changes for deliveries that succeed on the first try.",
+  "risks": [
+    "A receiver that is down for a long time now gets three attempts per event, so its error rate in our logs triples. Check that alerts count events, not attempts.",
+    "The retry delay blocks the worker for up to 7 seconds per event. A burst of failing receivers can slow the queue."
+  ],
+  "verify": [
+    "All repository checks (lint, tests, build) passed on the last commit.",
+    "New tests cover: success on the second attempt, giving up after the third, and no retry on a 4xx response.",
+    "Not verified: behavior against a real slow receiver."
+  ],
+  "guide": {
+    "glossary": [
+      { "term": "backoff", "meaning": "Waiting longer before each new attempt (here 1s, then 2s, then 4s)." }
+    ],
+    "diagram": {
+      "before": {
+        "caption": "one attempt, then the event is dropped",
+        "nodes": [
+          { "id": "Q", "label": "Event queue" },
+          { "id": "S", "label": "WebhookSender" },
+          { "id": "R", "label": "Receiver" }
+        ],
+        "edges": [["Q", "S"], ["S", "R", "single attempt", "bad"]]
+      },
+      "after": {
+        "caption": "up to three attempts with backoff",
+        "nodes": [
+          { "id": "Q", "label": "Event queue" },
+          { "id": "S", "label": "WebhookSender", "state": "changed" },
+          { "id": "P", "label": "RetryPolicy", "state": "new" },
+          { "id": "R", "label": "Receiver" }
+        ],
+        "edges": [["Q", "S"], ["S", "P"], ["S", "R", "retries", "good"]]
+      }
+    },
+    "reading": [
+      "retry-policy.ts first: the rules (how many attempts, which errors, how long to wait).",
+      "webhook-sender.ts next: where the rules are applied."
+    ],
+    "checks": [
+      "Is a 429 response retried? The spec says yes, the code should agree."
+    ],
+    "outOfScope": [
+      "Dead-letter storage for events that still fail after three attempts."
+    ]
+  },
+  "decisions": [
+    {
+      "title": "Retry rules live in one place",
+      "why": "The sender used to decide alone whether a failure was worth another try. A small policy object now answers that, so the rules can be tested and changed without touching the sender.",
+      "before": "A failed request was logged and the event was dropped.",
+      "after": "The policy says whether to retry and how long to wait; the sender follows it.",
+      "ask": "Are three attempts and the 1s/2s/4s delays the right defaults?",
+      "files": [
+        { "match": "src/webhooks/retry-policy.ts", "what": "New file. Defines the maximum attempts, which status codes and network errors are retryable, and the delay for each attempt.", "look": "The list of retryable status codes." },
+        { "match": "src/webhooks/webhook-sender.ts", "what": "The sender now loops over attempts and asks the policy before each retry.", "look": "That the loop stops after the last attempt and reports the final error." }
+      ]
+    }
+  ],
+  "skip": [
+    { "match": "package-lock.json", "reason": "lockfile" }
+  ]
+}

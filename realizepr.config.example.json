@@ -1,0 +1,11 @@
+{
+  "language": "en",
+  "dataDir": ".realizepr/data",
+  "outDir": ".realizepr/site",
+  "cacheDir": ".realizepr/cache",
+  "port": 4173,
+  "allowedOrigins": [],
+  "ci": { "remindMissing": true },
+  "agent": { "prCommands": ["gh pr create"] },
+  "chat": { "enabled": true, "command": "claude", "model": "haiku" }
+}

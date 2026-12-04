@@ -1,0 +1,74 @@
+// Config loading: realizepr.config.json (found by walking up from the working directory) + defaults.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
+export const CONFIG_NAME = 'realizepr.config.json';
+// Read when a folder has no realizepr.config.json (configs created before the rename). Remove at 1.0.
+export const LEGACY_CONFIG_NAME = 'review-hub.config.json';
+
+export const DEFAULTS = {
+  dataDir: '.realizepr/data',
+  outDir: '.realizepr/site',
+  cacheDir: '.realizepr/cache',
+  localesDir: '.realizepr/locales',
+  port: 4173,
+  // Extra origins allowed to call the chat endpoint, e.g. a Tailscale Serve URL: "https://my-pc.tailnet.ts.net".
+  allowedOrigins: [],
+  // Modules (relative path or package name) exporting register({ registerSource, onBuilt, parseDiff }).
+  plugins: [],
+  // Static pages (CI, export): how much full-file content may be embedded.
+  static: { embedMaxKbPerFile: 200, embedMaxKbTotal: 1500 },
+  // CI: comment on a pull request that has no review data file. The page itself is always optional.
+  ci: { remindMissing: true },
+  // Claude Code hook: commands that open a pull request. Add your team's own PR script here.
+  agent: { prCommands: ['gh pr create'] },
+  language: 'en',
+  defaultRepo: null,
+  testPattern: '(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)',
+  chat: {
+    enabled: true,
+    command: 'claude',
+    model: 'haiku',
+    // {model} and {system} are replaced; the prompt is written to stdin; the answer is read from stdout.
+    args: ['-p', '--model', '{model}', '--tools', '', '--no-session-persistence', '--disable-slash-commands', '--setting-sources', '', '--system-prompt', '{system}'],
+    timeoutSeconds: 120,
+  },
+};
+
+export function findConfigFile(startDir) {
+  if (process.env.REALIZEPR_CONFIG) return path.resolve(process.env.REALIZEPR_CONFIG);
+  let dir = path.resolve(startDir);
+  for (;;) {
+    for (const name of [CONFIG_NAME, LEGACY_CONFIG_NAME]) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+export function loadConfig(startDir = process.cwd()) {
+  const file = findConfigFile(startDir);
+  let user = {};
+  if (file) {
+    try { user = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) { throw new Error(`${file}: invalid JSON (${error.message})`); }
+  }
+  const projectRoot = file ? path.dirname(file) : path.resolve(startDir);
+  const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) } };
+  const resolveDir = (value) => path.resolve(projectRoot, value);
+  return {
+    ...merged,
+    configFile: file,
+    projectRoot,
+    dataDir: resolveDir(merged.dataDir),
+    outDir: resolveDir(merged.outDir),
+    cacheDir: resolveDir(merged.cacheDir),
+    localesDir: resolveDir(merged.localesDir),
+    toolRoot: TOOL_ROOT,
+  };
+}

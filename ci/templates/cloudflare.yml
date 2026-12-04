@@ -1,0 +1,55 @@
+# Installed by `realizepr init --ci --publisher cloudflare`. Deploys a static review page per pull request to Cloudflare Pages.
+# Needs: repository variable CLOUDFLARE_PAGES_PROJECT, secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Put the Pages project behind Cloudflare Access so only your team can open the pages.
+name: realizepr
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review-page:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm i -g __PACKAGE__@__VERSION__
+      - name: Export the review page
+        id: export
+        run: |
+          set +e
+          realizepr export "$GITHUB_REPOSITORY" "$PR_NUMBER" --out realizepr-page.html
+          status=$?
+          if [ "$status" -eq 3 ]; then echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$status" -eq 0 ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
+      - name: Remind that the review page is optional
+        if: steps.export.outputs.found == 'false'
+        run: realizepr ci-missing
+      - name: Check the page is complete
+        if: steps.export.outputs.found == 'true'
+        run: realizepr check "$GITHUB_REPOSITORY" "$PR_NUMBER"
+      - name: Deploy to Cloudflare Pages
+        if: steps.export.outputs.found == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # an empty folder outside the checkout: only the review page is uploaded
+          upload_dir="$(mktemp -d "$RUNNER_TEMP/realizepr-XXXXXX")"
+          cp realizepr-page.html "$upload_dir/index.html"
+          npx --yes wrangler@4 pages deploy "$upload_dir" --project-name "${{ vars.CLOUDFLARE_PAGES_PROJECT }}" --branch "pr-${{ github.event.pull_request.number }}"
+      - name: Link the page on the pull request
+        if: steps.export.outputs.found == 'true'
+        run: |
+          files="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json files --jq '.files | length')"
+          realizepr ci-comment --url "https://pr-${{ github.event.pull_request.number }}.${{ vars.CLOUDFLARE_PAGES_PROJECT }}.pages.dev" --files "$files"

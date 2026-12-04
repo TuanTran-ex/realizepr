@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+import http from 'node:http';
+import net from 'node:net';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadPlugins } from '../plugins.mjs';
+import { isAllowedOrigin } from '../server-guard.mjs';
+import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing } from '../ci.mjs';
+import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
+import { CONFIG_NAME, LEGACY_CONFIG_NAME, loadConfig } from '../config.mjs';
+
+const TOOL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const USAGE = `RealizePR - understand a pull request before you approve it
+
+Usage: realizepr <command> [args]
+
+  init [--language <code>]          create ${CONFIG_NAME} and the data folders in the current directory
+  init --ci [--publisher <name>]    also install the GitHub Actions workflow (artifact is the default)
+  init --agent                      also install the agent skill, AGENTS.md block and hooks for every supported tool
+  init --agents <list>              the same for some tools only: claude,codex,copilot,antigravity
+  doctor                            check Node, gh, the chat command and the config
+  scaffold <owner/repo> <pr>        print the changed files and create a stub data file
+  scaffold <name> <n> --base <ref>  same, from a local git clone (no GitHub): base...head, optional --head, --path
+  check <owner/repo> <pr>           build one page; exit 0 only if every code file is explained and grouped
+  build [--static]                  build every page into the output folder; --static embeds files and hides chat
+  export <owner/repo> <pr>          write one self-contained static page (--out <file>); exit 3 if no data file
+  ci-comment --url <link>           create or update the one review comment on a PR (used by CI)
+  ci-missing                        remind, without failing, that a PR has no review page (used by CI)
+  agent-hook                        answer the agent hook after a PR is opened (reads stdin)
+  guide                             print how to write the data file
+  serve [port]                      build, watch the data folder, serve the pages with live reload
+  up [port]                         start serve in the background if it is not running
+  help                              show this text
+
+Config: ${CONFIG_NAME} (searched from the current directory upwards). Docs: docs/ADOPTING.md, AUTHORING.md.`;
+
+const runGh = (ghArgs) => execFileSync('gh', ghArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+// Commands that must never fail run before the renderer loads: a broken config or plugin cannot stop them.
+if (process.argv[2] === 'ci-missing') {
+  runCiMissing({ env: process.env, cwd: process.cwd(), runGh, log: (line) => console.log(line) });
+  process.exit(0);
+}
+
+if (process.argv[2] === 'agent-hook') {
+  let rawInput = '';
+  try { for await (const chunk of process.stdin) rawInput += chunk; } catch { /* no input: stay silent */ }
+  const reply = agentHookOutput({ rawInput });
+  if (reply) console.log(reply);
+  process.exit(0);
+}
+
+const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne } = await import('../src.mjs');
+
+const ok = (text) => console.log(text);
+const fail = (text, code = 1) => { console.error(text); process.exit(code); };
+const findData = (repo, pr) => fs.existsSync(DATA) ? fs.readdirSync(DATA).filter((name) => name.endsWith('.json')).find((name) => { try { const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return data.repo === repo && String(data.pr) === String(pr); } catch { return false; } }) : null;
+
+function which(command, args = ['--version']) { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } }
+
+function doctor() {
+  const lines = []; let bad = 0;
+  const row = (good, label, hint = '') => { lines.push(`${good ? 'ok  ' : 'FAIL'} ${label}${!good && hint ? `\n       ${hint}` : ''}`); if (!good) bad++; };
+  const major = Number(process.versions.node.split('.')[0]);
+  row(major >= 20, `Node ${process.versions.node} (20+ needed)`, 'Install a newer Node.');
+  row(which('gh'), 'GitHub CLI (gh) installed', 'Install from https://cli.github.com');
+  row(which('gh', ['auth', 'status']), 'gh is logged in', 'Run: gh auth login');
+  if (config.chat.enabled) row(which(config.chat.command), `chat command "${config.chat.command}" available`, `Install it, or set "chat": { "enabled": false } in ${CONFIG_NAME}.`);
+  lines.push(`info config: ${config.configFile || `none found (defaults, project root ${config.projectRoot})`}`);
+  lines.push(`info language: ${config.language}; data: ${config.dataDir}`);
+  console.log(lines.join('\n')); process.exit(bad ? 1 : 0);
+}
+
+function addCiWorkflow(publisher, { printSnippet }) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
+  const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version });
+  ok(`Installed ${path.relative(process.cwd(), workflowFile)} (publisher: ${publisher}).`);
+  if (printSnippet) ok(`\nAdd this to the project's AGENTS.md so agents publish review pages through CI:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then commit that file to the PR branch and push. CI posts the page link on the PR.`);
+}
+
+function addAgentFiles(tools) {
+  const projectRoot = process.cwd();
+  const { written, kept, problems, ignored, hasHooks } = installAgentFiles({ projectRoot, toolRoot: TOOL_ROOT, dataDir: loadConfig(projectRoot).dataDir, tools });
+  ok(written.length ? `Agent files written: ${written.join(', ')}.` : 'Agent files are already in place.');
+  for (const file of kept) ok(`Kept your edited ${file} (delete it and run again for the current version).`);
+  for (const file of ignored) ok(`Warning: ignored by git, so teammates will not get it: ${file}`);
+  if (written.length) ok(`Commit these files.${hasHooks ? ' The hooks run on the machine of anyone who uses these tools in this repository.' : ''}`);
+  if (tools.includes('codex')) ok('Codex: each user has to review and trust the hook once with /hooks.');
+  if (tools.includes('antigravity')) ok('Antigravity gets the skill and AGENTS.md only: no automatic reminder.');
+  if (problems.length) fail(problems.join('\n'));
+}
+
+function addExtras(options) {
+  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent });
+  if (options.agent) addAgentFiles(options.tools);
+}
+
+function init(options) {
+  if (options.agentList !== undefined) {
+    const parsed = parseAgentList(options.agentList);
+    if (parsed.error) fail(parsed.error, 2);
+    Object.assign(options, { agent: true, tools: parsed.tools });
+  } else options.tools = AGENT_TOOLS;
+  const language = options.language || 'en';
+  const file = path.join(process.cwd(), CONFIG_NAME);
+  const wantsExtras = options.ci || options.agent;
+  const publisher = options.publisher || 'artifact';
+  if (options.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
+  // an existing config, under either name, is kept: a new file must not shadow the legacy one
+  if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) return addExtras(options);
+  if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);
+  const settings = { language, defaultRepo: null, dataDir: '.realizepr/data', outDir: '.realizepr/site', cacheDir: '.realizepr/cache', port: 4173, chat: { enabled: true, command: 'claude', model: 'haiku' } };
+  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+  fs.mkdirSync(path.join(process.cwd(), '.realizepr', 'data'), { recursive: true });
+  fs.writeFileSync(path.join(process.cwd(), '.realizepr', '.gitignore'), 'site/\ncache/\n');
+  fs.copyFileSync(path.join(TOOL_ROOT, 'examples', 'example-pr.json'), path.join(process.cwd(), '.realizepr', 'example-pr.json'));
+  ok(`Created ${CONFIG_NAME} and .realizepr/ (data/, example-pr.json, .gitignore).`);
+  ok(`Language: ${language}${language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`)) ? ` (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it)` : ''}.`);
+  if (wantsExtras) return addExtras(options);
+  ok(`\nAdd this to the project's AGENTS.md so agents create review pages:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then \`realizepr up\` and give the user the page link.`);
+}
+
+await loadPlugins(config, { parseDiff });
+
+const [cmd, ...args] = process.argv.slice(2);
+const flagValue = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
+
+if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') ok(USAGE);
+else if (cmd === 'init') init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher') });
+else if (cmd === 'doctor') doctor();
+else if (cmd === 'guide') ok(`${fs.readFileSync(path.join(TOOL_ROOT, 'AUTHORING.md'), 'utf8')}\nExample data file: ${path.join(TOOL_ROOT, 'examples', 'example-pr.json')}`);
+else if (cmd === 'up') {
+  const port = Number(args[0] || config.port);
+  const open = await new Promise((resolve) => { const socket = net.connect(port, '127.0.0.1'); socket.on('connect', () => { socket.destroy(); resolve(true); }); socket.on('error', () => resolve(false)); });
+  if (!open) { spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port)], { detached: true, stdio: 'ignore', cwd: config.projectRoot }).unref(); }
+  ok(`${open ? 'already running' : 'started (the first build takes ~10s)'}: http://127.0.0.1:${port}/`);
+} else if (cmd === 'check') {
+  const [repo, pr] = args; if (!repo || !pr) fail('usage: realizepr check <owner/repo> <pr>');
+  const file = findData(repo, pr);
+  if (!file) fail(`no data file for ${repo} #${pr} in ${DATA}`);
+  let html;
+  try { html = fs.readFileSync(buildOne(file), 'utf8'); }
+  catch (error) { fail(`${file}: ${error.message.split('\n')[0]}`); }
+  const missing = (html.match(/class="what warn"/g) || []).length, ungrouped = /data-ungrouped="1"/.test(html);
+  ok(`${file}: ${missing} file(s) missing 'what'; ${ungrouped ? 'some files are not in any decision (the auto-grouped section)' : 'every file is grouped'}`);
+  process.exit(missing || ungrouped ? 2 : 0);
+} else if (cmd === 'scaffold') {
+  if (!args[0] || !args[1]) fail('usage: realizepr scaffold <owner/repo> <pr>  |  realizepr scaffold <name> <number> --base <ref> [--head <ref>] [--path <dir>]');
+  ok(scaffold(args[0], args[1], { base: flagValue('--base'), head: flagValue('--head'), repoPath: flagValue('--path') }));
+}
+else if (cmd === 'build') { ok(`built ${buildAll({ static: args.includes('--static') })} review(s) -> ${SITE}`); }
+else if (cmd === 'ci-comment') {
+  const url = flagValue('--url');
+  const usage = 'usage: realizepr ci-comment --url <link> [--repo <owner/repo>] [--pr <n>] [--files <n>] [--check-failed]';
+  if (!url) fail(usage, 2);
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  const event = eventPath && fs.existsSync(eventPath) ? JSON.parse(fs.readFileSync(eventPath, 'utf8')) : {};
+  const repo = flagValue('--repo') || process.env.GITHUB_REPOSITORY;
+  const pr = flagValue('--pr') || event.pull_request?.number;
+  if (!repo || !pr) fail(usage, 2);
+  const body = buildCommentBody({ url, fileCount: flagValue('--files'), checkPassed: !args.includes('--check-failed') });
+  ok(`comment ${upsertComment({ repo, pr, body, runGh })}`);
+}
+else if (cmd === 'export') {
+  const [repo, pr] = args; if (!repo || !pr) fail('usage: realizepr export <owner/repo> <pr> [--out <file>]');
+  let html;
+  try { html = exportPage(repo, pr); }
+  catch (error) { fail(error.message.split('\n')[0]); }
+  if (html == null) fail(`no data file for ${repo} #${pr} in ${DATA}`, 3);
+  const outFile = path.resolve(flagValue('--out') || `${repo.split('/').at(-1)}-${pr}.html`);
+  fs.writeFileSync(outFile, html);
+  ok(outFile);
+}
+else if (cmd === 'serve') {
+  const port = Number(args[0] || config.port);
+  const clients = new Set();
+  const rebuild = () => { try { buildAll(); clients.forEach((res) => res.write('data: r\n\n')); console.log('rebuilt', new Date().toLocaleTimeString()); } catch (error) { console.error(error.message); } };
+  rebuild();
+  let timer; fs.watch(DATA, () => { clearTimeout(timer); timer = setTimeout(rebuild, 300); });
+  const knownPr = (repo, pr) => fs.readdirSync(DATA).some((name) => { try { const d = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return d.repo === repo && String(d.pr) === String(pr); } catch { return false; } });
+  http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/__ask') {
+      const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
+      const origin = req.headers.origin;
+      if (!isAllowedOrigin(origin, port, config.allowedOrigins)) return json(403, { error: 'invalid origin' });
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; if (raw.length > 200000) req.destroy(); });
+      req.on('end', async () => {
+        try {
+          const { repo, pr, path: filePath, question, history } = JSON.parse(raw);
+          if (!knownPr(repo, pr)) return json(403, { error: 'PR is not in the data directory' });
+          if (typeof question !== 'string' || !question.trim() || question.length > 4000) return json(400, { error: 'invalid question' });
+          json(200, { answer: await askAbout({ repo, pr, filePath, question, history: Array.isArray(history) ? history : [] }) });
+        } catch (error) { json(500, { error: error.message }); }
+      });
+      return;
+    }
+    if (req.url === '/__reload') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); clients.add(res); req.on('close', () => clients.delete(res)); return; }
+    if (req.url.startsWith('/__file')) {
+      const query = new URL(req.url, 'http://x').searchParams;
+      const repo = query.get('repo'), pr = query.get('pr'), filePath = query.get('path');
+      const known = fs.readdirSync(DATA).some((name) => { try { const d = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return d.repo === repo && String(d.pr) === pr; } catch { return false; } });
+      if (!known) { res.writeHead(403); return res.end('PR is not in the data directory'); }
+      try { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(fileView(repo, pr, filePath)); }
+      catch (error) { res.writeHead(500); return res.end(error.message); }
+    }
+    const name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+    const file = path.join(SITE, path.basename(name));
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(file));
+  }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}  (watching ${path.relative(config.projectRoot, DATA) || '.'}/*.json)`));
+} else fail(`unknown command: ${cmd}\n\n${USAGE}`);

@@ -1,0 +1,9 @@
+site/
+cache/
+data/
+realizepr.config.json
+.realizepr/
+# local files from before the rename
+review-hub.config.json
+.review-hub/
+.private-patterns
