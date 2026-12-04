@@ -1,116 +1,119 @@
-# Áp dụng realizepr cho dự án khác
+# Áp dụng RealizePR cho dự án của bạn
 
-> **Cập nhật 2026-11-29:** phương án B đã được chọn và các bước 1-7 của lộ trình đã làm (config, locales en/vi, package.json, `init`/`doctor`/`help`, LICENSE, tài liệu tiếng Anh). Bản chính nay là tiếng Anh ở `docs/ADOPTING.md`; file này giữ lại làm bản phân tích ban đầu. Còn lại: bước 8 (nguồn diff không phải GitHub, đọc import cho ngôn ngữ khác) và việc chuyển `data/` của dự án một dự án cụ thể ra khỏi repo trước khi publish.
+Một bản cài realizepr dùng được cho nhiều repository. Mỗi dự án giữ cấu hình và dữ liệu review của riêng nó; công cụ không giữ gì cả.
 
-Tài liệu này trả lời hai câu hỏi: dùng realizepr cho một repo bất kỳ thì làm thế nào (phần 2, chạy được ngay hôm nay), và cần đổi gì để người khác cũng dùng được dễ dàng (phần 3-5, đề xuất, chưa làm).
-
-Trạng thái ghi ở đầu mỗi mục: **[Có sẵn]** là chạy được ngay, **[Đề xuất]** là chưa có code.
-
-## 1. RealizePR là gì, gồm những gì
-
-RealizePR biến một pull request (PR) thành một trang web dễ đọc: tóm tắt, rủi ro, sơ đồ trước/sau, giải thích từng file, diff, quan hệ giữa các file, và hộp hỏi đáp từng file.
-
-Cách làm việc: mỗi PR có một file JSON nhỏ trong `data/`. Script tự lấy diff, thống kê, commit và quan hệ import. Người hoặc agent chỉ viết phần giải thích (tóm tắt, rủi ro, quyết định, `what` của từng file).
-
-Nó chỉ cần Node 24 và `gh` (GitHub CLI), không có thư viện ngoài. Chat từng file cần thêm `claude` CLI đã đăng nhập.
-
-## 2. Dùng ngay cho repo khác [Có sẵn]
-
-RealizePR đã không gắn cứng vào một dự án cụ thể. Tên repo nằm trong từng file JSON (`repo`, `pr`), nên một bản realizepr phục vụ được nhiều repo cùng lúc, miễn là `gh` truy cập được repo đó.
-
-Các bước cho một repo mới, ví dụ `my-org/my-service` PR số 12:
+## 1. Thêm vào một dự án (khoảng hai phút)
 
 ```bash
-cd /path/to/realizepr
-gh auth status                                  # phải đăng nhập và thấy được repo
-bin/hub scaffold my-org/my-service 12           # in danh sách file, tạo data/my-service-12.json
+cd your-project
+realizepr init --language vi       # dùng mã có sẵn (en, vi) hoặc mã của bạn, xem "Ngôn ngữ"
+realizepr doctor                   # những chỗ cần sửa được liệt kê kèm gợi ý
 ```
 
-Sau đó viết file `data/my-service-12.json` theo `examples/example-pr.json` và `AUTHORING.md`, rồi:
+`init` tạo ra:
 
-```bash
-bin/hub check my-org/my-service 12              # phải thoát mã 0
-bin/hub up                                      # mở http://127.0.0.1:4173/my-service-12.html
-```
+| Đường dẫn | Dùng để |
+|---|---|
+| `realizepr.config.json` | Cấu hình của dự án này (ngôn ngữ, thư mục, cổng, chat). |
+| `.realizepr/data/` | Mỗi PR một file JSON. Commit thư mục này nếu muốn quản lý phiên bản các bản review. |
+| `.realizepr/example-pr.json` | Một ví dụ đã điền sẵn để chép theo. |
+| `.realizepr/.gitignore` | Bỏ qua `site/` và `cache/` (được sinh ra tự động). |
 
-Để agent trong repo khác tự làm bước này, thêm đoạn sau vào `AGENTS.md` (hoặc `CLAUDE.md`) của repo đó:
+Sau đó dán đoạn mẫu mà `init` in ra vào `AGENTS.md` của dự án (hoặc `CLAUDE.md`, file hướng dẫn của Copilot, v.v.) để agent tạo trang review sau khi mở PR:
 
 ```markdown
 ## Review page
-Sau khi mở PR, tạo trang review bằng realizepr:
-- Đường dẫn: <đường dẫn tuyệt đối tới realizepr>
-- Đọc AUTHORING.md trước. Chạy `bin/hub scaffold <owner/repo> <pr>`, viết data/<repo>-<pr>.json,
-  `bin/hub check <owner/repo> <pr>` phải thoát 0, rồi `bin/hub up`.
-- Đưa link http://127.0.0.1:4173/<repo>-<pr>.html cho người review.
+After opening a PR: read AUTHORING.md of realizepr, run `realizepr scaffold <owner/repo> <pr>`,
+fill .realizepr/data/<repo>-<pr>.json, run `realizepr check <owner/repo> <pr>` (must exit 0),
+then `realizepr up` and give the user the page link.
 ```
 
-Giới hạn hiện tại khi dùng cho người khác (xem phần 3): chỉ GitHub, chữ giao diện tiếng Việt, thư mục `data/` trộn mọi dự án, chưa có cách cài đặt chuẩn.
+(Đoạn này giữ tiếng Anh vì nó dành cho agent đọc.)
 
-## 3. Những điểm đang cản trở việc chia sẻ
+### Tự động hoá với agent
 
-Mình đã đọc code và thấy 7 điểm. Cột "Mức" cho biết việc sửa to hay nhỏ.
+`realizepr init --agent` (thêm `--ci` nếu muốn cả workflow) làm luôn việc dán cho bạn, cho Claude Code, Codex, GitHub Copilot và Antigravity. Nếu chỉ muốn cài một vài công cụ, hãy nêu tên: `realizepr init --agents codex,copilot` (các tên: `claude`, `codex`, `copilot`, `antigravity`).
 
-| # | Vấn đề | Bằng chứng trong repo | Mức |
-|---|---|---|---|
-| 1 | Giao diện và hướng dẫn viết data đều tiếng Việt cứng | Chuỗi như "Hỏi Claude", "Xem cả file", "Chưa có giải thích" nằm thẳng trong `src.mjs`; `AUTHORING.md` tiếng Việt | Vừa |
-| 2 | Chỉ GitHub, vì diff lấy qua `gh` | `src.mjs` dòng 15 gọi `gh` | Lớn nếu muốn GitLab |
-| 3 | Chat từng file chỉ chạy với `claude` CLI | `src.mjs` dòng 143 gọi `claude -p --model haiku` | Nhỏ |
-| 4 | Không có file cấu hình: cổng 4173, model chat, mẫu tên file test (`isTest`), ngôn ngữ đều là hằng số trong code | `bin/hub`, `src.mjs` dòng 45 | Nhỏ |
-| 5 | Thư mục `data/` chứa dữ liệu của mọi dự án, kể cả dự án riêng tư, trong cùng repo công cụ | `data/<repo>-<pr>.json` nằm cạnh mã nguồn | Vừa |
-| 6 | Chưa có `package.json`, giấy phép, hướng dẫn cài đặt, `--help` | thư mục gốc không có các file này | Nhỏ |
-| 7 | Sơ đồ quan hệ chỉ đọc import của TS/JS | `graph.mjs` | Vừa |
+| Công cụ | Skill (các bước viết trang) | Nhắc ngay sau khi mở PR |
+|---|---|---|
+| Claude Code | `.claude/skills/realizepr-review-page/SKILL.md` | Thêm hook `PostToolUse` vào `.claude/settings.json` |
+| Codex | `.agents/skills/realizepr-review-page/SKILL.md` | Thêm hook vào `.codex/hooks.json`. Codex chỉ nạp hook trong dự án đã được tin cậy, và mỗi người dùng phải xem rồi tin cậy hook một lần bằng `/hooks` |
+| GitHub Copilot | cùng file trong `.agents/skills/` | `.github/hooks/realizepr.json`. Cần thư mục đã được tin cậy |
+| Antigravity | cùng file trong `.agents/skills/` | Không có: hook sau công cụ của nó không chuyển được chữ cho agent |
 
-Điểm 5 là điểm cần quyết định trước nhất, vì nó quyết định cách đóng gói. Nếu để người khác dùng chung repo công cụ thì họ sẽ thấy review nội bộ của bạn.
+Cách cài nào cũng thêm một khối ngắn vào `AGENTS.md`, nằm giữa hai dấu mốc `realizepr`; những lần chạy sau chỉ thay khối đó. Cấu hình và hook sẵn có của bạn được giữ nguyên; skill hoặc file hook Copilot mà bạn đã sửa cũng được giữ (xoá đi rồi chạy lại để lấy bản mới nhất).
 
-## 4. Ba cách đóng gói [Đề xuất]
+Các hook chạy lệnh `command -v realizepr >/dev/null 2>&1 && realizepr agent-hook || true` sau mỗi lệnh shell, trên máy của **bất kỳ ai** dùng các công cụ này trong repository; hãy review chúng như mọi đoạn code khác. Hook chỉ nhắc agent: không tự viết, commit hay push gì. Trên máy không có `realizepr` thì hook không làm gì, kể cả cloud agent của Copilot, trừ khi môi trường của nó có cài `realizepr`. Khi cloud agent mở pull request mà không qua lệnh shell thì không hook nào chạy; lời nhắc của CI vẫn hoạt động.
 
-| | A. Clone, dùng chung | B. Công cụ cài được, dữ liệu ở repo dự án | C. Xuất trang tĩnh trong CI |
-|---|---|---|---|
-| Cách dùng | Mỗi người clone realizepr, tự có `data/` riêng | `npx realizepr` chạy trong repo dự án; JSON nằm ở `.realizepr/` của dự án đó | GitHub Action dựng trang và đăng lên PR |
-| Dữ liệu nằm ở | realizepr (trộn nhiều dự án) | repo của từng dự án | artifact của CI |
-| Chat từng file | Có | Có | Không (cần server local) |
-| Công sức | Gần như 0 (đã chạy) | Vừa: thêm config, đổi đường dẫn `data/` | Lớn: tách phần dựng khỏi server |
-| Hợp với | Một mình bạn, nhiều repo | Bạn và người khác dùng chung công cụ | Đội muốn xem review trên web không cần cài |
+Phần cài đặt cho Codex, Copilot và Antigravity làm theo tài liệu của từng công cụ và **chưa được thử** trên công cụ thật. Copilot cũng đọc `.claude/settings.json`; hook của Claude giữ im lặng ở đó, nên bạn chỉ bị nhắc một lần.
 
-**Khuyến nghị: B.** Lý do: giải được điểm 5 (dữ liệu về lại repo dự án, riêng tư tự nhiên), không phải đổi cách làm hiện tại nhiều, và vẫn giữ chat local. Có thể làm C sau như bước mở rộng, vì phần dựng trang đã là hàm `buildAll`.
+`agent-hook` chỉ lên tiếng khi lệnh vừa mở một PR (đầu ra của lệnh có link PR) và PR đó chưa có file dữ liệu. Mặc định lệnh phải chứa `gh pr create`. Nếu team bạn mở PR bằng script riêng, hãy khai báo trong `agent.prCommands` của `realizepr.config.json`:
 
-## 5. Lộ trình cho cách B [Đề xuất]
+```json
+"agent": { "prCommands": ["gh pr create", "my-pr-script create"] }
+```
 
-Mỗi bước nhỏ và có thể đảo ngược, theo thứ tự nên làm.
+Commit tất cả file được ghi ra; `init` sẽ cảnh báo nếu có file nào bị git bỏ qua.
 
-1. **Thêm `realizepr.config.json`** (đặt ở repo dự án hoặc thư mục hiện tại). Các khoá đề xuất:
+> Dự án cài từ trước còn `review-hub.config.json` vẫn chạy được: file này được đọc khi thư mục không có `realizepr.config.json`.
 
-   ```json
-   {
-     "dataDir": ".realizepr/data",
-     "outDir": ".realizepr/site",
-     "port": 4173,
-     "language": "vi",
-     "chat": { "enabled": true, "command": "claude", "model": "haiku" },
-     "testPattern": "(\\.spec\\.|\\.test\\.|__tests__|/test/)",
-     "defaultRepo": "my-org/my-service"
-   }
-   ```
+## 2. Một công cụ, nhiều dự án
 
-   Không có file này thì dùng giá trị hiện tại, nên không làm hỏng cách dùng cũ.
-2. **Tách `ROOT` thành hai thư mục**: thư mục cài công cụ (chứa `style.css`, `*.client.js`) và thư mục dữ liệu của dự án (lấy từ `dataDir`). Hiện `ROOT` là thư mục công cụ nên mọi thứ dồn vào đó.
-3. **Thêm `package.json`** với `bin: { "realizepr": "bin/hub" }`, `engines.node >= 24`, và lệnh `realizepr init` tạo `.realizepr/` kèm `example-pr.json` và đoạn `AGENTS.md` mẫu ở phần 2.
-4. **Thêm `--help`** và kiểm tra tiền điều kiện (có `gh`, đã đăng nhập, có `claude` nếu bật chat) với thông báo lỗi rõ.
-5. **Tách chuỗi giao diện** ra `locales/vi.json` và `locales/en.json`, chọn bằng `language`. Viết `AUTHORING.en.md`. Đây là việc lớn nhất của bước chuẩn bị chia sẻ.
-6. **Cho chat dùng lệnh cấu hình được** (`chat.command`), hoặc tắt hẳn khi không có CLI.
-7. **Thêm giấy phép (Apache-2.0) và README tiếng Anh** ngắn: cài đặt, 3 lệnh, ảnh chụp một trang review.
-8. **Tuỳ chọn:** nguồn diff cắm được (`gh` mặc định, thêm `git diff` từ local để dùng cho GitLab hoặc repo chưa lên GitHub), và bộ đọc import cho Python/Dart.
+- Chạy lệnh từ trong dự án: file cấu hình được tìm bằng cách đi ngược lên từ thư mục hiện tại, nên mỗi dự án dùng `.realizepr/` của riêng nó.
+- Nhiều dự án chỉ dùng chung một server khi dùng chung một cấu hình. Thông thường mỗi dự án chạy một `realizepr up` với `port` khác nhau.
+- Monorepo có thể giữ một file cấu hình ở thư mục gốc; PR của bất kỳ repo nào mà `gh` truy cập được đều dùng được, vì `repo` được lưu trong từng file dữ liệu.
 
-Sau bước 1-4, một dự án mới chỉ cần: `npx realizepr init`, sửa `defaultRepo`, thêm đoạn vào `AGENTS.md`. Đó là mức "dễ dàng" mình đề xuất làm trước.
+## 3. Ngôn ngữ
 
-## 6. Việc bạn cần quyết định
+`language` đặt ngôn ngữ cho giao diện và câu trả lời của chat. Có sẵn: `en`, `vi`.
 
-- Chọn A, B hay C (mình khuyên B).
-- Có công khai realizepr không. Nếu có, `data/<repo>-<pr>.json` và thư mục `cache/` phải rời khỏi repo trước (`cache/` đã nằm trong `.gitignore`, `data/` thì chưa).
-- Hướng dẫn và giao diện cần tiếng Anh ngay từ đầu, hay để sau.
+Cách thêm một ngôn ngữ, ví dụ tiếng Pháp:
 
-## 7. Phụ lục: quy ước cho agent ở dự án khác
+1. Sao chép `locales/en.json` thành `.realizepr/locales/fr.json`.
+2. Chỉ dịch phần giá trị (giữ nguyên khoá và các `{placeholders}`). Khoá nào thiếu sẽ dùng tiếng Anh.
+3. Đặt `"language": "fr"`.
 
-- RealizePR chỉ đọc PR qua `gh`, không ghi gì lên GitHub.
-- Trang review nằm ở máy local (127.0.0.1); không đăng ra ngoài trừ khi bạn chọn cách C.
-- Viết data theo `AUTHORING.md`: câu ngắn, nói việc trong sản phẩm trước, không bịa, ghi rõ điều chưa kiểm chứng.
+Bản dịch đi kèm công cụ hoặc do cộng đồng đóng góp có thể nằm trong `locales/` của chính công cụ (hãy gửi pull request).
+
+File dữ liệu là văn bản tự do, nên hãy viết bằng ngôn ngữ người review đọc được; `AUTHORING.md` giải thích cách viết.
+
+## 4. Dịch vụ chat
+
+Ngăn chat của từng file gọi một lệnh bên ngoài. Mặc định là CLI `claude`, nhưng CLI nào đọc prompt từ stdin và in ra câu trả lời đều dùng được:
+
+```json
+"chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
+```
+
+Đặt `"enabled": false` để bỏ hẳn ngăn chat (không dùng AI, không gửi gì tới dịch vụ chat).
+
+## 5. Giới hạn hiện tại
+
+| Giới hạn | Chi tiết |
+|---|---|
+| Nguồn diff | PR trên GitHub qua `gh`, hoặc bất kỳ bản clone git nào trên máy (xem "Không dùng GitHub"). Chưa đọc được thông tin PR của GitLab/Bitbucket; hãy review nhánh bằng nguồn git. |
+| Tab quan hệ file | Đường nối import được phân tích cho TypeScript/JavaScript/Vue, Python, Dart và Go. Ngôn ngữ khác chỉ hiện cây thư mục và các `relations` bạn khai báo tay. Việc khớp dựa trên đuôi đường dẫn, nên monorepo có hai file cùng đường dẫn module có thể bị nối nhầm. |
+| Server local | `realizepr serve` chỉ phục vụ trang trên 127.0.0.1. Muốn chia sẻ với team qua CI, xem [CI.md](CI.md). |
+| Ngôn ngữ có sẵn | `en`, `vi`. Ngôn ngữ khác chỉ cần sao chép và dịch. |
+
+## 6. Không dùng GitHub (nguồn git)
+
+Review một nhánh của bản clone trên máy, không cần `gh`:
+
+```bash
+realizepr scaffold my-project 1 --base main --head my-branch   # [--path ../other-clone]
+```
+
+Lệnh này ghi một file dữ liệu có `"source": "git"`, `base`, `head` (và `repoPath` nếu bạn truyền `--path`; mặc định là thư mục gốc dự án). Trang hiển thị `merge-base(base, head)..head`. Tên và số chỉ là nhãn. Không có link PR và trạng thái hiện là LOCAL. Điền dữ liệu, `check`, `up` như bình thường. `title` trong file dữ liệu sẽ thay cho tiêu đề commit mới nhất. Thay đổi chưa commit không được tính.
+
+## 7. Lộ trình
+
+1. Publish lên npm để chạy `npx realizepr` mà không cần clone (gói đã sẵn sàng: `package.json` có `bin`, `files`, `engines`).
+2. Thêm bộ phân tích import cho ngôn ngữ khác (Java, Rust, PHP, C#).
+3. Thêm ảnh chụp màn hình và một trang mẫu vào README.
+
+## 8. Trước khi công khai repository này
+
+- Không đưa dữ liệu review của riêng bạn vào repo công khai: chuyển `data/` và `realizepr.config.json` trong workspace của tác giả sang một dự án, hoặc thêm vào `.gitignore`.
+- `cache/` và `site/` đã được bỏ qua.
+- Bản tiếng Việt của tài liệu nằm trong `docs/vi/`.

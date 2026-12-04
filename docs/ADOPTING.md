@@ -83,7 +83,7 @@ The per-file drawer calls an external command. The default is the `claude` CLI, 
 "chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
 ```
 
-Set `"enabled": false` to remove the drawer entirely (no AI, no data leaves your machine).
+Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to a chat provider).
 
 ## 5. Current limits
 
@@ -91,7 +91,7 @@ Set `"enabled": false` to remove the drawer entirely (no AI, no data leaves your
 |---|---|
 | Diff source | GitHub PRs through `gh`, or any local git clone (see "Without GitHub"). GitLab/Bitbucket PR metadata is not read; review the branch with the git source instead. |
 | File relations tab | Import arcs are parsed for TypeScript/JavaScript/Vue, Python, Dart and Go. Other languages show the tree and any `relations` you declare by hand. Matching is by path suffix, so a monorepo with two files of the same module path may link the wrong one. |
-| Local only | Pages are served on 127.0.0.1 by `realizepr serve`. There is no hosted or CI-published mode yet. |
+| Local server | `realizepr serve` serves pages on 127.0.0.1 only. To share them with a team through CI, see [CI.md](CI.md). |
 | Built-in locales | `en`, `vi`. Others are a copy-and-translate away. |
 
 ## 6. Without GitHub (git source)
@@ -107,12 +107,11 @@ This writes a data file with `"source": "git"`, `base`, `head` (and `repoPath` i
 ## 7. Roadmap
 
 1. Publish to npm so `npx realizepr` works without cloning (the package is ready: `package.json` has `bin`, `files`, `engines`).
-2. Optional static export so a CI job can attach the page to a PR.
-3. Import parsers for more languages (Java, Rust, PHP, C#).
-4. A screenshot and a sample page in the README.
+2. Import parsers for more languages (Java, Rust, PHP, C#).
+3. A screenshot and a sample page in the README.
 
 ## 8. Before publishing this repository
 
 - Keep your own review data out of the public repo: move `data/` and `realizepr.config.json` of the original author's workspace into a project, or add them to `.gitignore`.
 - `cache/` and `site/` are already ignored.
-- The Vietnamese originals of the docs live in `docs/vi/`.
+- The Vietnamese versions of the docs live in `docs/vi/`.

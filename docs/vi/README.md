@@ -1,39 +1,111 @@
-# realizepr
+# RealizePR
 
-One small JSON per PR in `data/` -> one review page. No dependencies (Node 24 + `gh`).
+**Hiểu một pull request trước khi bấm duyệt.**
 
-    bin/hub serve            # http://127.0.0.1:4173, watches data/, rebuilds + live-reloads
-    bin/hub build            # one-off build into site/
-    bin/hub scaffold <owner/repo> <pr>   # compact file list + stub JSON (cheap input for the LLM)
+RealizePR biến một pull request (PR) trên GitHub thành một trang review dễ đọc: tóm tắt, rủi ro, sơ đồ trước/sau, giải thích từng file bằng ngôn ngữ thường, diff, quan hệ giữa các file, và hộp hỏi đáp AI cho từng file (tuỳ chọn).
 
-Auto (zero tokens): title, stats, commits, every file's diff, files not grouped, cache per head commit.
-LLM writes only (content in Vietnamese; keep code identifiers, paths, error codes as is): summary, risks, verify, decisions[{title,why,ask,files(globs)}], notes{path:text}, skip[{match,reason}].
-Ticks and verdicts live in the browser (localStorage); "Sao chép phản hồi" copies them for chat.
+Mỗi PR được mô tả bằng một file JSON nhỏ. Công cụ tự lấy diff, thống kê, commit và quan hệ import, nên người (hoặc agent) viết review chỉ cần viết phần giải thích.
 
-Optional `guide` block (rendered at the top as "Review guide"):
-`guide.diagram {nodes[{id,label,state: new|changed|ctx}], edges[[from,to,label?]]}` (auto-laid-out SVG, left to right),
-`guide.beforeAfter {before,after}`, `guide.reading[]` (reading order), `guide.checks[]`, `guide.outOfScope[]`.
-Restart `bin/hub serve` after editing src.mjs; editing data/ needs no restart.
+- Không có thư viện ngoài. Cần Node 20 trở lên và [GitHub CLI](https://cli.github.com) (`gh`, đã đăng nhập) cho PR trên GitHub; hoặc chỉ cần `git` để review một nhánh trên máy (`scaffold <name> <n> --base <ref>`).
+- Dùng cho bao nhiêu dự án cũng được: mỗi dự án giữ cấu hình và dữ liệu trong repo của nó.
+- Mặc định là tiếng Anh; đổi ngôn ngữ bằng một khoá cấu hình (tiếng Việt có sẵn).
 
-"Xem cả file" button per file: fetched on demand from the local server (/__file), content at the PR head commit via `gh api`, cached in cache/. Needs `bin/hub serve`.
+## Bắt đầu nhanh
 
-Decision schema: `decisions[{title, why, before?, after?, ask, files[]}]`; each `files` entry is a glob string or
-`{match, what, look}` — `what` = what this file is/does (shown for every non-spec file; missing = warning), `look` = what to watch while reading.
-Spec files (`.spec.`/`.test.`) show only changed `describe/it/test(` lines when opened; button "Xem toàn bộ diff" shows the rest.
+```bash
+cd your-project
+realizepr init --language vi   # bỏ --language để dùng tiếng Anh
+realizepr doctor               # kiểm tra node, gh, lệnh chat
+realizepr scaffold your-org/your-repo 12
+# điền .realizepr/data/your-repo-12.json (xem AUTHORING.md)
+realizepr check your-org/your-repo 12
+realizepr up                   # http://127.0.0.1:4173/your-repo-12.html
+```
 
-"Hỏi Claude" per file: POST /__ask -> `claude -p --model haiku --tools ""` (cwd = tmp, no settings/skills), prompt = PR title + file diff + file content at head
-(each capped at 40k chars) + last 8 turns. Needs the `claude` CLI logged in; uses your Claude usage (Haiku). Chats are kept in localStorage per commit+file.
-Only requests from 127.0.0.1/localhost origins and PRs listed in data/ are accepted.
+Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này để có lệnh `realizepr`, hoặc gọi `node /path/to/realizepr/bin/hub <command>`.
 
-Tab "Quan hệ file": directory tree of changed non-spec files + arcs for relative imports between them (parsed from the files at the PR head, TS/JS only, zero tokens).
-Nodes are coloured by decision. Optional `relations: [[fromPath, toPath, "label"]]` in data adds dashed arcs the imports can't show (path suffix is enough).
+## Các lệnh
 
-Guide diagram: `guide.diagram` is either one graph `{nodes, edges}` or `{before:{caption,nodes,edges}, after:{...}}` (two stacked panels, like the PR description).
-Node `state`: new | changed | ctx | decision | removed. Edge: `[from, to, label?, kind?]`, kind `bad` (hard-coded name check, red dashed) or `good` (capability path, green).
-Layout is automatic (left to right, crossings reduced by barycenter sweeps).
+| Lệnh | Tác dụng |
+|---|---|
+| `init [--language <code>]` | Tạo `realizepr.config.json`, thư mục `.realizepr/` và in một đoạn mẫu để dán vào `AGENTS.md`. |
+| `init --ci` / `init --agent` | Cài thêm workflow CI / skill cho agent, khối trong `AGENTS.md` và hook (Claude Code, Codex, GitHub Copilot; Antigravity chỉ có skill). `--agents <list>` để chọn công cụ. |
+| `guide` | In hướng dẫn viết file dữ liệu (bản tiếng Anh). |
+| `doctor` | Kiểm tra Node, đăng nhập `gh`, lệnh chat và hiện cấu hình đang dùng. |
+| `scaffold <owner/repo> <pr>` | In danh sách file đã đổi và tạo file dữ liệu mẫu. |
+| `scaffold <name> <n> --base <ref> [--head <ref>] [--path <dir>]` | Tương tự cho một nhánh git trên máy, không cần GitHub. |
+| `check <owner/repo> <pr>` | Dựng một trang. Chỉ thoát mã 0 khi mọi file code đều có `what` và thuộc một quyết định. |
+| `build` / `serve [port]` / `up [port]` | Dựng mọi trang / dựng, theo dõi thay đổi và tự tải lại / chạy `serve` ở chế độ nền. |
 
-UI notes: styles live in style.css; chat is one shared right-hand drawer (chat.client.js) with a conversation per file; diagram labels repeated on several arrows to the same target are drawn once.
+## Cấu hình
 
-Writing the data (plain Vietnamese): short sentences; say what the file does in the product, then what the PR changed; put code names in the sentence only when the reviewer must find them; explain terms once in `guide.glossary` [{term, meaning}]; `decisions[].before/after` describe behaviour, not code.
+`realizepr.config.json` được tìm bằng cách đi ngược lên từ thư mục hiện tại (hoặc đặt biến `REALIZEPR_CONFIG`). Mọi khoá đều tuỳ chọn.
 
-Agents: read AUTHORING.md before writing a data file. Commands: scaffold, check, up, build, serve.
+```json
+{
+  "language": "vi",
+  "dataDir": ".realizepr/data",
+  "outDir": ".realizepr/site",
+  "cacheDir": ".realizepr/cache",
+  "localesDir": ".realizepr/locales",
+  "port": 4173,
+  "allowedOrigins": [],
+  "defaultRepo": null,
+  "testPattern": "(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)",
+  "chat": {
+    "enabled": true,
+    "command": "claude",
+    "model": "haiku",
+    "args": ["-p", "--model", "{model}", "--tools", "", "--no-session-persistence", "--disable-slash-commands", "--setting-sources", "", "--system-prompt", "{system}"],
+    "timeoutSeconds": 120
+  }
+}
+```
+
+`allowedOrigins` liệt kê các origin được phép dùng chat ngoài máy local (ví dụ địa chỉ `https://<machine>.<tailnet>.ts.net` do `tailscale serve --bg <port>` cấp khi bạn mở trang từ điện thoại). Origin local luôn được phép.
+
+Đường dẫn tương đối tính từ thư mục chứa file cấu hình. Nếu muốn quản lý phiên bản các bản review, hãy commit `.realizepr/data/` cùng dự án; `init` đã bỏ qua `site/` và `cache/`. (`defaultRepo` đang để dành, chưa được dùng.)
+
+### Ngôn ngữ
+
+`language` chọn chữ trên giao diện và ngôn ngữ mà trợ lý chat dùng để trả lời. Có sẵn `en` và `vi`. Muốn thêm ngôn ngữ, sao chép `locales/en.json` thành `<localesDir>/<code>.json` rồi dịch phần giá trị (khoá nào thiếu sẽ dùng tiếng Anh). Khoá bắt đầu bằng `c.` được dùng trên trình duyệt. File dữ liệu (tóm tắt, rủi ro, `what`) thì viết bằng ngôn ngữ người review đọc được.
+
+### Chat
+
+Ngăn "Hỏi Claude" trên mỗi file chạy `chat.command` với `chat.args` (`{model}` và `{system}` được thay thế), đưa câu hỏi vào stdin và hiển thị stdout. Mặc định là CLI `claude` ở chế độ in, không có công cụ nào. Lệnh nào đọc prompt từ stdin và in ra câu trả lời đều dùng được. Đặt `"enabled": false` để ẩn ngăn chat.
+
+## Quyền riêng tư
+
+Server local chỉ lắng nghe trên 127.0.0.1. Server chỉ nhận yêu cầu chat từ origin local (hoặc origin trong `allowedOrigins`) và chỉ cho PR có file dữ liệu. Diff được đọc qua `gh`; `scaffold`, `check`, `build` và `serve` không ghi gì lên GitHub. Workflow CI (tuỳ chọn) thì có: nó comment lên pull request và đăng trang theo cách đăng bạn chọn (xem [CI.md](CI.md)). Khi bật chat, diff và nội dung file được gửi tới dịch vụ mà `chat.command` kết nối.
+
+## Xem thêm
+
+- [AUTHORING.md](AUTHORING.md): cách viết file dữ liệu (cho người và agent).
+- [ADOPTING.md](ADOPTING.md): áp dụng realizepr cho dự án khác, giới hạn hiện tại, lộ trình.
+- [CI.md](CI.md): chia sẻ trang review với team qua CI.
+- Bản tiếng Anh: [README.md](../../README.md).
+
+## Mở rộng
+
+Plugin là một module được liệt kê trong `plugins` của `realizepr.config.json` (đường dẫn tương đối so với file cấu hình, hoặc tên gói). Module export hàm `register`:
+
+```js
+export function register({ registerSource, onBuilt, parseDiff }) {
+  registerSource('my-source', { fetch: ({ repo, number, data }) => ({ meta, files: parseDiff(diffText) }) });
+  onBuilt((entries, { siteDir }) => { /* đăng tải, thông báo, lập chỉ mục... */ });
+}
+```
+
+Đặt `"source": "my-source"` trong file dữ liệu để dùng nguồn đó. API này đang ở mức `0.x` và có thể thay đổi.
+
+## Giấy phép
+
+RealizePR được phát hành theo [Apache License 2.0](../../LICENSE) (`Apache-2.0`). Xem [NOTICE](../../NOTICE).
+Tên và logo được quy định trong [chính sách thương hiệu](../../TRADEMARK.md). Đóng góp theo
+[CONTRIBUTING.md](../../CONTRIBUTING.md) (ký DCO); báo lỗi bảo mật theo [SECURITY.md](../../SECURITY.md).
+
+## Chia sẻ với team (CI)
+
+`realizepr init --ci` cài một workflow GitHub Actions: dựng trang review tĩnh cho mỗi pull request và gắn link trong một comment. Cách đăng trang: `artifact` (mặc định), `cloudflare`, `pages`. Xem [CI.md](CI.md).
+
+Để PR mới nào cũng có trang review mà không ai phải nhớ, chạy `realizepr init --ci --agent`: agent được yêu cầu viết trang khi mở pull request, và CI để lại một lời nhắc (không bắt buộc) khi chưa có trang. Xem [ADOPTING.md](ADOPTING.md).

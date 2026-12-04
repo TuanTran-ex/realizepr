@@ -13,7 +13,7 @@ test('package is named realizepr and exposes the realizepr command', () => {
 });
 
 test('no published file mentions the old name except the allowed spots', () => {
-  const allowed = new Set(['config.mjs', 'src.mjs', 'docs/ADOPTING.md', '.gitignore']);
+  const allowed = new Set(['config.mjs', 'src.mjs', 'docs/ADOPTING.md', 'docs/vi/ADOPTING.md', '.gitignore']);
   const skipped = new Set(['test/rename.test.mjs', 'test/hygiene.test.mjs', 'test/init-agent.test.mjs']);
   const offenders = listPublishedFiles().filter((file) => {
     if (file.startsWith('docs/superpowers/') || skipped.has(file)) return false;

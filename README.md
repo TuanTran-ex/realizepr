@@ -76,7 +76,7 @@ The "Ask AI" drawer on each file runs `chat.command` with `chat.args` (`{model}`
 
 ## Privacy
 
-Pages are served on 127.0.0.1 only. The server accepts chat requests only from local origins and only for PRs that have a data file. Diffs are read through `gh`; nothing is written to GitHub. When chat is on, the file diff and content are sent to whatever `chat.command` talks to.
+The local server listens on 127.0.0.1 only. It accepts chat requests only from local origins (or those in `allowedOrigins`) and only for PRs that have a data file. Diffs are read through `gh`; `scaffold`, `check`, `build` and `serve` write nothing to GitHub. The optional CI workflow does: it comments on the pull request and publishes the page through the publisher you choose (see [docs/CI.md](docs/CI.md)). When chat is on, the file diff and content are sent to whatever `chat.command` talks to.
 
 ## More
 
