@@ -50,6 +50,7 @@ Until the package is published to npm, get the `realizepr` command with `npm lin
   "localesDir": ".realizepr/locales",
   "port": 4173,
   "allowedOrigins": [],
+  "allowedRepoPaths": [],
   "defaultRepo": null,
   "testPattern": "(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)",
   "chat": {
@@ -62,7 +63,9 @@ Until the package is published to npm, get the `realizepr` command with `npm lin
 }
 ```
 
-`allowedOrigins` lists extra origins allowed to use the chat endpoint (for example the `https://<machine>.<tailnet>.ts.net` URL from `tailscale serve --bg <port>` when you open the hub from a phone). Local origins are always allowed.
+`allowedOrigins` lists extra origins allowed to open the pages and use the chat endpoint (for example the `https://<machine>.<tailnet>.ts.net` URL from `tailscale serve --bg <port>` when you open the hub from a phone). Local origins are always allowed.
+
+`allowedRepoPaths` lists folders outside the project that a git-source review may read (for example `"../other-clone"`).
 
 Relative paths resolve from the folder that holds the config file. Commit `.realizepr/data/` with your project if you want the reviews versioned; `init` ignores `site/` and `cache/`. (`defaultRepo` is reserved and not used yet.)
 
@@ -76,7 +79,7 @@ The "Ask AI" drawer on each file runs `chat.command` with `chat.args` (`{model}`
 
 ## Privacy
 
-The local server listens on 127.0.0.1 only. It accepts chat requests only from local origins (or those in `allowedOrigins`) and only for PRs that have a data file. Diffs are read through `gh`; `scaffold`, `check`, `build` and `serve` write nothing to GitHub. The optional CI workflow does: it comments on the pull request and publishes the page through the publisher you choose (see [docs/CI.md](docs/CI.md)). When chat is on, the file diff and content are sent to whatever `chat.command` talks to.
+Run realizepr only in repositories you trust: the config of a repository chooses commands (`chat.command`, `plugins`) that run on your machine; see [SECURITY.md](SECURITY.md). The local server listens on 127.0.0.1 only. It answers only local hosts (or those in `allowedOrigins`), accepts chat requests only from those origins and only for PRs that have a data file. Diffs are read through `gh`; `scaffold`, `check`, `build` and `serve` write nothing to GitHub. The optional CI workflow does: it comments on the pull request and publishes the page through the publisher you choose (see [docs/CI.md](docs/CI.md)). When chat is on, the file diff and content are sent to whatever `chat.command` talks to.
 
 ## More
 

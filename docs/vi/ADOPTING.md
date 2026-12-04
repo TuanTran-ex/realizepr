@@ -104,7 +104,7 @@ Review một nhánh của bản clone trên máy, không cần `gh`:
 realizepr scaffold my-project 1 --base main --head my-branch   # [--path ../other-clone]
 ```
 
-Lệnh này ghi một file dữ liệu có `"source": "git"`, `base`, `head` (và `repoPath` nếu bạn truyền `--path`; mặc định là thư mục gốc dự án). Trang hiển thị `merge-base(base, head)..head`. Tên và số chỉ là nhãn. Không có link PR và trạng thái hiện là LOCAL. Điền dữ liệu, `check`, `up` như bình thường. `title` trong file dữ liệu sẽ thay cho tiêu đề commit mới nhất. Thay đổi chưa commit không được tính.
+Lệnh này ghi một file dữ liệu có `"source": "git"`, `base`, `head` (và `repoPath` nếu bạn truyền `--path`; mặc định là thư mục gốc dự án). Thư mục đó phải là bản clone git bình thường; thư mục ngoài dự án chỉ được đọc khi `allowedRepoPaths` trong `realizepr.config.json` có liệt kê nó, ví dụ `"allowedRepoPaths": ["../other-clone"]`. Trang hiển thị `merge-base(base, head)..head`. Tên và số chỉ là nhãn. Không có link PR và trạng thái hiện là LOCAL. Điền dữ liệu, `check`, `up` như bình thường. `title` trong file dữ liệu sẽ thay cho tiêu đề commit mới nhất. Thay đổi chưa commit không được tính.
 
 ## 7. Lộ trình
 

@@ -102,7 +102,7 @@ Review a branch of any local clone, no `gh` needed:
 realizepr scaffold my-project 1 --base main --head my-branch   # [--path ../other-clone]
 ```
 
-This writes a data file with `"source": "git"`, `base`, `head` (and `repoPath` if you pass `--path`; default is the project root). The page shows `merge-base(base, head)..head`. Number and name are just labels. There is no PR link and the state reads LOCAL. Fill, `check`, `up` as usual. `title` in the data file overrides the head commit subject. Uncommitted changes are not included.
+This writes a data file with `"source": "git"`, `base`, `head` (and `repoPath` if you pass `--path`; default is the project root). The folder must be a normal git clone; one outside the project is read only when `allowedRepoPaths` in `realizepr.config.json` lists it, for example `"allowedRepoPaths": ["../other-clone"]`. The page shows `merge-base(base, head)..head`. Number and name are just labels. There is no PR link and the state reads LOCAL. Fill, `check`, `up` as usual. `title` in the data file overrides the head commit subject. Uncommitted changes are not included.
 
 ## 7. Roadmap
 

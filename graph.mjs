@@ -87,7 +87,7 @@ export function importTargets(filePath, content, known) {
 function flattenTree(paths) {
   const split = paths.map((filePath) => filePath.split('/'));
   let common = 0;
-  while (split.every((parts) => parts.length > common + 1 && parts[common] === split[0][common])) common++;
+  while (split.length && split.every((parts) => parts.length > common + 1 && parts[common] === split[0][common])) common++;
   const root = { children: new Map() };
   split.forEach((parts, index) => {
     let node = root;
@@ -109,7 +109,7 @@ function flattenTree(paths) {
     }
   };
   walk(root, 0);
-  return { rows, prefix: split[0].slice(0, common).join('/') };
+  return { rows, prefix: (split[0] || []).slice(0, common).join('/') };
 }
 
 export function buildGraph({ t, files, decisionOf, titles, whatOf, relations = [], getContent }) {

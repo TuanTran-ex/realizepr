@@ -6,12 +6,13 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { loadConfig } from '../config.mjs';
 import { onBuilt, runBuiltListeners } from '../plugins.mjs';
-import { repoRoot, runHub, makeTempDir, makeTempGitRepo } from './helpers.mjs';
+import { repoRoot, runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.mjs';
 
 function makeProject() {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir('realizepr-r1-');
   runHub(['init'], { cwd: projectDir });
+  allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   return { projectDir, repoDir, dataDir: path.join(projectDir, '.realizepr', 'data'), siteDir: path.join(projectDir, '.realizepr', 'site') };
 }

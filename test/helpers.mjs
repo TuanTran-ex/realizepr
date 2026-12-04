@@ -29,6 +29,13 @@ export function makeTempGitRepo() {
   return repoDir;
 }
 
+// lets a test project review a git clone that lives outside it
+export function allowRepoPath(projectDir, repoDir) {
+  const configFile = path.join(projectDir, 'realizepr.config.json');
+  const settings = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  fs.writeFileSync(configFile, JSON.stringify({ ...settings, allowedRepoPaths: [...(settings.allowedRepoPaths || []), repoDir] }));
+}
+
 export function listPublishedFiles(rootDir = repoRoot) {
   const output = execFileSync('git', ['-C', rootDir, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' });
   return output.split('\n').filter(Boolean).filter((file) => fs.existsSync(path.join(rootDir, file)));

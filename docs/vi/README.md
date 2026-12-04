@@ -50,6 +50,7 @@ Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này
   "localesDir": ".realizepr/locales",
   "port": 4173,
   "allowedOrigins": [],
+  "allowedRepoPaths": [],
   "defaultRepo": null,
   "testPattern": "(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)",
   "chat": {
@@ -62,7 +63,9 @@ Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này
 }
 ```
 
-`allowedOrigins` liệt kê các origin được phép dùng chat ngoài máy local (ví dụ địa chỉ `https://<machine>.<tailnet>.ts.net` do `tailscale serve --bg <port>` cấp khi bạn mở trang từ điện thoại). Origin local luôn được phép.
+`allowedOrigins` liệt kê các origin ngoài máy local được phép mở trang và dùng chat (ví dụ địa chỉ `https://<machine>.<tailnet>.ts.net` do `tailscale serve --bg <port>` cấp khi bạn mở trang từ điện thoại). Origin local luôn được phép.
+
+`allowedRepoPaths` liệt kê các thư mục ngoài dự án mà review kiểu nguồn git được phép đọc (ví dụ `"../other-clone"`).
 
 Đường dẫn tương đối tính từ thư mục chứa file cấu hình. Nếu muốn quản lý phiên bản các bản review, hãy commit `.realizepr/data/` cùng dự án; `init` đã bỏ qua `site/` và `cache/`. (`defaultRepo` đang để dành, chưa được dùng.)
 
@@ -76,7 +79,7 @@ Ngăn "Hỏi Claude" trên mỗi file chạy `chat.command` với `chat.args` (`
 
 ## Quyền riêng tư
 
-Server local chỉ lắng nghe trên 127.0.0.1. Server chỉ nhận yêu cầu chat từ origin local (hoặc origin trong `allowedOrigins`) và chỉ cho PR có file dữ liệu. Diff được đọc qua `gh`; `scaffold`, `check`, `build` và `serve` không ghi gì lên GitHub. Workflow CI (tuỳ chọn) thì có: nó comment lên pull request và đăng trang theo cách đăng bạn chọn (xem [CI.md](CI.md)). Khi bật chat, diff và nội dung file được gửi tới dịch vụ mà `chat.command` kết nối.
+Chỉ chạy realizepr trong repository bạn tin cậy: cấu hình của repository chọn các lệnh (`chat.command`, `plugins`) sẽ chạy trên máy bạn; xem [SECURITY.md](../../SECURITY.md). Server local chỉ lắng nghe trên 127.0.0.1. Server chỉ trả lời host local (hoặc host trong `allowedOrigins`), chỉ nhận yêu cầu chat từ các origin đó và chỉ cho PR có file dữ liệu. Diff được đọc qua `gh`; `scaffold`, `check`, `build` và `serve` không ghi gì lên GitHub. Workflow CI (tuỳ chọn) thì có: nó comment lên pull request và đăng trang theo cách đăng bạn chọn (xem [CI.md](CI.md)). Khi bật chat, diff và nội dung file được gửi tới dịch vụ mà `chat.command` kết nối.
 
 ## Xem thêm
 

@@ -5,6 +5,7 @@
   "cacheDir": ".realizepr/cache",
   "port": 4173,
   "allowedOrigins": [],
+  "allowedRepoPaths": [],
   "ci": { "remindMissing": true },
   "agent": { "prCommands": ["gh pr create"] },
   "chat": { "enabled": true, "command": "claude", "model": "haiku" }

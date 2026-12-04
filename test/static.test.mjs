@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { init, fetchPr, renderReview } from '../src.mjs';
-import { repoRoot, runHub, makeTempDir, makeTempGitRepo } from './helpers.mjs';
+import { repoRoot, runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.mjs';
 
 const english = JSON.parse(fs.readFileSync(path.join(repoRoot, 'locales', 'en.json'), 'utf8'));
 const escapeHtml = (text) => text.replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[character]);
@@ -17,6 +17,7 @@ function buildProject(configOverrides = {}) {
   runHub(['init'], { cwd: projectDir });
   const configFile = path.join(projectDir, 'realizepr.config.json');
   fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf8')), ...configOverrides }));
+  allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~2', '--path', repoDir], { cwd: projectDir });
   const data = JSON.parse(fs.readFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), 'utf8'));
   return { projectDir, data };

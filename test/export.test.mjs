@@ -2,12 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runHub, makeTempDir, makeTempGitRepo } from './helpers.mjs';
+import { runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.mjs';
 
 function makeProject() {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir('realizepr-export-');
   runHub(['init'], { cwd: projectDir });
+  allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   return projectDir;
 }

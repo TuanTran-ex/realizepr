@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkSchema, SCHEMA_VERSION } from '../schema.mjs';
-import { runHub, makeTempDir, makeTempGitRepo } from './helpers.mjs';
+import { runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.mjs';
 
 test('missing schemaVersion is treated as version 1', () => {
   assert.equal(checkSchema({}, 'x.json'), 1);
@@ -28,6 +28,7 @@ test('build reports a too-new file and still builds the others', () => {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir();
   runHub(['init'], { cwd: projectDir });
+  allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'good', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   const dataDir = path.join(projectDir, '.realizepr', 'data');
   fs.writeFileSync(path.join(dataDir, 'future-2.json'), JSON.stringify({ schemaVersion: 99, repo: 'future', pr: 2 }));
@@ -40,6 +41,7 @@ test('scaffold writes schemaVersion into the stub', () => {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir();
   runHub(['init'], { cwd: projectDir });
+  allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   const stub = JSON.parse(fs.readFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), 'utf8'));
   assert.equal(stub.schemaVersion, 1);

@@ -4,9 +4,9 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildGraph } from './graph.mjs';
-import { loadConfig } from './config.mjs';
+import { loadConfig, CONFIG_NAME } from './config.mjs';
 import { loadStrings, makeT, clientStrings } from './i18n.mjs';
-import { SCHEMA_VERSION, checkSchema } from './schema.mjs';
+import { SCHEMA_VERSION, checkSchema, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
 
@@ -47,12 +47,28 @@ const gitIn = (repoPath, args) => {
   try { return execFileSync('git', ['-C', repoPath, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (error) { throw new Error(`git ${args[0]} failed in ${repoPath}: ${String(error.stderr || error.message).trim().split('\n')[0]}`); }
 };
+const realPathOrSelf = (folder) => { try { return fs.realpathSync(folder); } catch { return folder; } };
+const isInside = (root, folder) => { const relative = path.relative(root, folder); return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); };
+
+// repoPath comes from a data file, which anyone who opens a pull request can write. Git runs commands named in the
+// config of the repository it is pointed at, so only a normal clone in a folder the owner chose is read.
+function resolveRepoPath(requested) {
+  const folder = realPathOrSelf(path.resolve(config.projectRoot, requested || '.'));
+  const roots = [config.projectRoot, ...config.allowedRepoPaths.map((entry) => path.resolve(config.projectRoot, entry))].map(realPathOrSelf);
+  if (!roots.some((root) => isInside(root, folder))) throw new Error(`repoPath "${requested}" is outside the project; to allow it, add it to "allowedRepoPaths" in ${CONFIG_NAME}`);
+  // a repository committed as ordinary files cannot contain a ".git" folder, so its git data is somewhere else
+  const gitDir = gitIn(folder, ['rev-parse', '--absolute-git-dir']).trim();
+  if (!gitDir.split(/[\\/]/).includes('.git')) throw new Error(`${folder} is not a normal git clone (its git data is not in a .git folder); refused`);
+  return folder;
+}
+
 function fetchGit(data) {
-  const repoPath = path.resolve(config.projectRoot, data.repoPath || '.');
-  const baseRef = data.base || 'main', headRef = data.head || 'HEAD';
-  const head = gitIn(repoPath, ['rev-parse', headRef]).trim();
+  const repoPath = resolveRepoPath(data.repoPath);
+  const baseRef = String(data.base || 'main'), headRef = String(data.head || 'HEAD');
+  for (const [field, ref] of [['base', baseRef], ['head', headRef]]) if (ref.startsWith('-')) throw new Error(`${field} "${ref}" must not start with "-"`);
+  const head = gitIn(repoPath, ['rev-parse', '--verify', `${headRef}^{commit}`]).trim();
   const mergeBase = gitIn(repoPath, ['merge-base', baseRef, head]).trim();
-  const files = parseDiff(gitIn(repoPath, ['diff', '--no-color', '--no-ext-diff', '-M', mergeBase, head]));
+  const files = parseDiff(gitIn(repoPath, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', mergeBase, head]));
   const commits = gitIn(repoPath, ['log', '--format=%H', `${mergeBase}..${head}`]).split('\n').filter(Boolean);
   const title = data.title || gitIn(repoPath, ['log', '-1', '--format=%s', head]).trim();
   const meta = { number: data.pr, title, url: null, headRefOid: head, baseRefName: baseRef, headRefName: headRef, state: 'LOCAL', commits,
@@ -210,6 +226,8 @@ export function askAbout({ repo, pr, filePath, question, history = [] }) {
     child.stderr.on('data', (chunk) => (err += chunk));
     child.on('error', (error) => { clearTimeout(timer); reject(error); });
     child.on('close', (code) => { clearTimeout(timer); code === 0 && out.trim() ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || t('err.chatExit', { command: chat.command, code }))); });
+    // a command may exit without reading the prompt; its exit code, reported above, says what went wrong
+    child.stdin.on('error', () => {});
     child.stdin.end(prompt);
   });
 }
@@ -317,6 +335,7 @@ function renderFile(file, info, storageKey) {
 }
 
 // ---- review guide: reading order, checks, auto-laid-out diagram ----
+const NODE_STATES = new Set(['new', 'changed', 'ctx', 'decision', 'removed']);
 function renderDiagram(diagram, id = 'd') {
   const nodes = diagram.nodes || [];
   const edges = (diagram.edges || []).map((edge) => Array.isArray(edge) ? { from: edge[0], to: edge[1], label: edge[2], kind: edge[3] } : edge);
@@ -365,7 +384,7 @@ function renderDiagram(diagram, id = 'd') {
     const w = edge.label.length * 6.1 + 16;
     return `<g class="elab ${kind}"><rect x="${cx - w / 2}" y="${cy - 10}" width="${w}" height="20" rx="10"/><text x="${cx}" y="${cy + 4}" text-anchor="middle">${esc(edge.label)}</text></g>`;
   }).join('');
-  const boxes = nodes.map((node) => { const at = pos.get(node.id); const state = node.state || 'ctx';
+  const boxes = nodes.map((node) => { const at = pos.get(node.id); const state = NODE_STATES.has(node.state) ? node.state : 'ctx';
     return `<g class="n ${state}"><rect x="${at.x}" y="${at.y}" width="${at.w}" height="${H}" rx="${state === 'decision' ? 20 : 7}"/><text x="${at.x + at.w / 2}" y="${at.y + H / 2 + 4.5}" text-anchor="middle">${esc(node.label)}</text></g>`; }).join('');
   const marker = (kind) => `<marker id="${id}-${kind}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="arrow ${kind}"/></marker>`;
   return `<div class="dwrap"><svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:none" role="img" aria-label="${t('guide.diagramAria')}"><defs>${marker('plain')}${marker('bad')}${marker('good')}</defs>${lines}${boxes}${labels}</svg></div>`;
@@ -456,10 +475,10 @@ function renderReviewPage(data, pr) {
 <div class="wrap">
   <div class="top"><a href="index.html" class="sub">${t('page.back')}</a>
     <h1>${esc(pr.meta.title)}</h1>
-    <div class="meta"><span><b>${esc(data.repo)}</b> #${data.pr}</span><span>${esc(pr.meta.headRefName)} → ${esc(pr.meta.baseRefName)}</span>
+    <div class="meta"><span><b>${esc(data.repo)}</b> #${esc(data.pr)}</span><span>${esc(pr.meta.headRefName)} → ${esc(pr.meta.baseRefName)}</span>
       <span>${t('page.files', { n: pr.files.length })} · <b class="a">+${pr.meta.additions}</b> <b class="d">-${pr.meta.deletions}</b></span>
       <span>${t('page.commits', { n: pr.meta.commits.length })}</span><span>${esc(pr.meta.state)}</span>
-      </div>${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('page.openPr', { pr: data.pr })}</a>` : ''}</div>
+      </div>${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('page.openPr', { pr: esc(data.pr) })}</a>` : ''}</div>
   <nav class="tabs"><button data-tab="review" class="on">${t('page.tabReview')}</button><button data-tab="graph">${t('page.tabGraph')}</button></nav>
   <div id="tab-review">
   ${data.summary ? `<p class="lead">${esc(data.summary)}</p>` : ''}
@@ -469,7 +488,7 @@ function renderReviewPage(data, pr) {
   <div class="bar"><span class="progress" id="prog">${t('bar.progress', { n: 0, total })}</span><div class="tools">
     <div class="seg"><button id="mode" aria-pressed="false" title="${t('bar.splitTitle')}">${t('bar.split')}</button><button id="wrap" aria-pressed="false" title="${t('bar.wrapTitle')}">${t('bar.wrap')}</button></div>
     <div class="seg"><button id="expand" title="${t('bar.expandTitle')}">${t('bar.expand')}</button><button id="fold">${t('bar.fold')}</button></div>
-    ${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('bar.prLink', { pr: data.pr })}</a>` : ''}<button class="primary" id="copy">${t('bar.copy')}</button></div></div>
+    ${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('bar.prLink', { pr: esc(data.pr) })}</a>` : ''}<button class="primary" id="copy">${t('bar.copy')}</button></div></div>
   ${decisionsHtml}${restHtml}${skipHtml}
   </div>
   <div id="tab-graph" hidden>${graph.html}</div>
@@ -490,8 +509,8 @@ ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
 
 export function renderIndex(entries, options = {}) {
   const rows = entries.map((entry) => `<a class="card row" href="${esc(entry.href)}"><div><h2>${esc(entry.title)}</h2>
-    <span class="sub">${esc(entry.repo)} #${entry.pr} · ${entry.files} file · <b class="a">+${entry.add}</b> <b class="d">-${entry.del}</b> · ${esc(entry.state)}</span></div>
-    <span class="tag" data-prog="${esc(entry.key)}" data-total="${entry.total}"></span></a>`).join('');
+    <span class="sub">${esc(entry.repo)} #${esc(entry.pr)} · ${entry.files} file · <b class="a">+${entry.add}</b> <b class="d">-${entry.del}</b> · ${esc(entry.state)}</span></div>
+    <span class="tag" data-prog="${esc(entry.key)}" data-total="${esc(entry.total)}"></span></a>`).join('');
   return page(t('index.title'), `<div class="wrap"><h1>${t('index.title')}</h1>
     <p class="sub">${t('index.sub', { dataDir: esc(path.relative(config.projectRoot, DATA) || '.') })}</p>${rows || `<p class="sub">${t('index.empty')}</p>`}</div>
     <script>${INDEX_JS}</script>`, { liveReload: !options.static });
@@ -541,6 +560,7 @@ export function exportPage(repo, number) {
 
 // ---- scaffold: compact fact sheet for the LLM (cheap to read instead of the whole diff) ----
 export function scaffold(repo, number, options = {}) {
+  checkPrNumber(number, 'scaffold');
   const name = `${repo.split('/').at(-1)}-${number}.json`;
   const file = path.join(DATA, name);
   fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true });

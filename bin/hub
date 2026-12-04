@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlugins } from '../plugins.mjs';
-import { isAllowedOrigin } from '../server-guard.mjs';
+import { isAllowedOrigin, isAllowedHost } from '../server-guard.mjs';
 import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing } from '../ci.mjs';
 import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
 import { CONFIG_NAME, LEGACY_CONFIG_NAME, loadConfig } from '../config.mjs';
@@ -52,7 +52,7 @@ if (process.argv[2] === 'agent-hook') {
   process.exit(0);
 }
 
-const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne } = await import('../src.mjs');
+const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData } = await import('../src.mjs');
 
 const ok = (text) => console.log(text);
 const fail = (text, code = 1) => { console.error(text); process.exit(code); };
@@ -148,7 +148,8 @@ else if (cmd === 'up') {
   process.exit(missing || ungrouped ? 2 : 0);
 } else if (cmd === 'scaffold') {
   if (!args[0] || !args[1]) fail('usage: realizepr scaffold <owner/repo> <pr>  |  realizepr scaffold <name> <number> --base <ref> [--head <ref>] [--path <dir>]');
-  ok(scaffold(args[0], args[1], { base: flagValue('--base'), head: flagValue('--head'), repoPath: flagValue('--path') }));
+  try { ok(scaffold(args[0], args[1], { base: flagValue('--base'), head: flagValue('--head'), repoPath: flagValue('--path') })); }
+  catch (error) { fail(error.message.split('\n')[0]); }
 }
 else if (cmd === 'build') { ok(`built ${buildAll({ static: args.includes('--static') })} review(s) -> ${SITE}`); }
 else if (cmd === 'ci-comment') {
@@ -179,8 +180,9 @@ else if (cmd === 'serve') {
   const rebuild = () => { try { buildAll(); clients.forEach((res) => res.write('data: r\n\n')); console.log('rebuilt', new Date().toLocaleTimeString()); } catch (error) { console.error(error.message); } };
   rebuild();
   let timer; fs.watch(DATA, () => { clearTimeout(timer); timer = setTimeout(rebuild, 300); });
-  const knownPr = (repo, pr) => fs.readdirSync(DATA).some((name) => { try { const d = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return d.repo === repo && String(d.pr) === String(pr); } catch { return false; } });
-  http.createServer((req, res) => {
+  const knownPr = (repo, pr) => lookupData(repo, pr) !== null;
+  const plain = (res, code, text) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(text); };
+  const handle = (req, res) => {
     if (req.method === 'POST' && req.url === '/__ask') {
       const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
       const origin = req.headers.origin;
@@ -201,14 +203,23 @@ else if (cmd === 'serve') {
     if (req.url.startsWith('/__file')) {
       const query = new URL(req.url, 'http://x').searchParams;
       const repo = query.get('repo'), pr = query.get('pr'), filePath = query.get('path');
-      const known = fs.readdirSync(DATA).some((name) => { try { const d = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return d.repo === repo && String(d.pr) === pr; } catch { return false; } });
-      if (!known) { res.writeHead(403); return res.end('PR is not in the data directory'); }
-      try { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(fileView(repo, pr, filePath)); }
-      catch (error) { res.writeHead(500); return res.end(error.message); }
+      if (!knownPr(repo, pr)) return plain(res, 403, 'PR is not in the data directory');
+      let view;
+      try { view = fileView(repo, pr, filePath); }
+      catch (error) { return plain(res, 500, error.message); }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(view);
     }
-    const name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+    let name;
+    try { name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html'; }
+    catch { return plain(res, 400, 'bad request'); }
     const file = path.join(SITE, path.basename(name));
-    if (!fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return plain(res, 404, 'not found');
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(file));
+  };
+  http.createServer((req, res) => {
+    if (!isAllowedHost(req.headers.host, port, config.allowedOrigins)) return plain(res, 403, 'this host is not allowed; to open the pages through a proxy, add its origin to "allowedOrigins"');
+    // one bad request must not stop the server
+    try { handle(req, res); }
+    catch (error) { console.error(error.message); if (!res.headersSent) plain(res, 500, 'internal error'); else res.end(); }
   }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}  (watching ${path.relative(config.projectRoot, DATA) || '.'}/*.json)`));
 } else fail(`unknown command: ${cmd}\n\n${USAGE}`);

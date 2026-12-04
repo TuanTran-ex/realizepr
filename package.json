@@ -4,6 +4,14 @@
   "description": "Turn a GitHub pull request into a readable, explained review page. Zero dependencies.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TuanTran-ex/realizepr.git"
+  },
+  "homepage": "https://github.com/TuanTran-ex/realizepr#readme",
+  "bugs": {
+    "url": "https://github.com/TuanTran-ex/realizepr/issues"
+  },
   "bin": {
     "realizepr": "bin/hub"
   },

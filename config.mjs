@@ -16,6 +16,8 @@ export const DEFAULTS = {
   port: 4173,
   // Extra origins allowed to call the chat endpoint, e.g. a Tailscale Serve URL: "https://my-pc.tailnet.ts.net".
   allowedOrigins: [],
+  // Folders outside the project that a git-source review may read, e.g. "../other-clone".
+  allowedRepoPaths: [],
   // Modules (relative path or package name) exporting register({ registerSource, onBuilt, parseDiff }).
   plugins: [],
   // Static pages (CI, export): how much full-file content may be embedded.
