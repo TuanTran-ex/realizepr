@@ -16,13 +16,35 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
+      # Config and plugins come from the base branch (FR-024). The PR checkout below is read as data only.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: realizepr-pr
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: npm i -g __PACKAGE__@__VERSION__
+      - name: Take the review file from the pull request
+        run: |
+          # only the PR's review data files (plain *.json files) are copied; its config and plugins are ignored
+          data_dir=".realizepr/data"
+          for config_file in realizepr.config.json; do
+            if [ -f "$config_file" ]; then
+              data_dir="$(node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(c.dataDir || ".realizepr/data")' "$config_file")"
+              break
+            fi
+          done
+          mkdir -p "$data_dir"
+          if [ -d "realizepr-pr/$data_dir" ]; then
+            find "realizepr-pr/$data_dir" -maxdepth 1 -type f -name '*.json' -exec cp -t "$data_dir" {} +
+          fi
       - name: Export the review page
         id: export
         run: |

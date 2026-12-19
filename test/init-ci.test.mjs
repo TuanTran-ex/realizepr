@@ -103,3 +103,45 @@ test('the pages publish script creates gh-pages, then updates it on the next run
     assert.equal(bash('git -C remote.git show gh-pages:pr-12/index.html', rootDir).stdout, `<p>run ${run}</p>`);
   }
 });
+
+// ---- NFR-010 / FR-024: config and plugins come from the base branch, the PR is data only ----
+
+function takeScript(workflow) {
+  const block = workflow.split('- name: Take the review file from the pull request')[1].split('run: |\n')[1].split('\n      - ')[0];
+  return block.replace(/^ {10}/gm, '');
+}
+
+test('every template checks out the base branch for config and the PR into a data-only folder', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const checkouts = workflow.split('actions/checkout@').slice(1);
+    assert.equal(checkouts.length, 2, publisher);
+    assert.ok(checkouts[0].includes('ref: ${{ github.event.pull_request.base.ref }}'), publisher);
+    assert.ok(!checkouts[0].includes('head.sha') && !checkouts[0].includes('path:'), publisher);
+    for (const part of ['ref: ${{ github.event.pull_request.head.sha }}', 'path: realizepr-pr', 'persist-credentials: false']) assert.ok(checkouts[1].includes(part), `${publisher}: ${part}`);
+    assert.ok(!workflow.includes('realizepr-pr/realizepr.config') && !workflow.includes('realizepr-pr/plugins'), publisher);
+  }
+});
+
+test('a PR that edits the config or plugins does not change what CI reads', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const workDir = makeTempDir('realizepr-take-');
+    const write = (file, content) => { fs.mkdirSync(path.dirname(path.join(workDir, file)), { recursive: true }); fs.writeFileSync(path.join(workDir, file), content); };
+    const baseConfig = JSON.stringify({ dataDir: 'data', plugins: [] });
+    write('realizepr.config.json', baseConfig);
+    // the PR tries to redirect the data folder, add a plugin and plant files outside the data folder
+    write('realizepr-pr/realizepr.config.json', JSON.stringify({ dataDir: 'evil', plugins: ['./evil.mjs'] }));
+    write('realizepr-pr/evil.mjs', 'process.exit(1)');
+    write('realizepr-pr/evil/x.json', '{}');
+    write('realizepr-pr/data/repo-1.json', '{"repo":"o/r","pr":1}');
+    write('realizepr-pr/data/notes.txt', 'ignored');
+    write('secret.json', '{"secret":true}');
+    fs.symlinkSync(path.join(workDir, 'secret.json'), path.join(workDir, 'realizepr-pr', 'data', 'link.json'));
+    const result = spawnSync('bash', ['-e', '-c', takeScript(workflow)], { cwd: workDir, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(workDir, 'realizepr.config.json'), 'utf8'), baseConfig, publisher);
+    assert.deepEqual(fs.readdirSync(path.join(workDir, 'data')), ['repo-1.json'], publisher);
+    assert.ok(!fs.existsSync(path.join(workDir, 'evil')) && !fs.existsSync(path.join(workDir, 'evil.mjs')), publisher);
+  }
+});
