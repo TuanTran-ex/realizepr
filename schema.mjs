@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 export const SCHEMA_VERSION = 1;
 
 export function checkSchema(data, fileName) {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error(`${fileName}: the review file must be a JSON object`);
   const version = data.schemaVersion === undefined ? 1 : data.schemaVersion;
   if (!Number.isInteger(version) || version < 1) throw new Error(`${fileName}: schemaVersion must be a positive integer`);
   if (version > SCHEMA_VERSION) throw new Error(`${fileName}: schemaVersion ${version} is newer than supported ${SCHEMA_VERSION}; upgrade realizepr`);

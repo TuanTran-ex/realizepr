@@ -94,3 +94,13 @@ test('unknown fields are accepted and kept', () => {
   assert.equal(checkReviewFile(data, 'x.json'), 1);
   assert.equal(JSON.stringify(data), before);
 });
+
+test('JSON that is not an object is rejected with a message, not a TypeError', () => {
+  for (const bad of [null, [], 'text', 3]) assert.throws(() => checkSchema(bad, 'x.json'), /x\.json: the review file must be a JSON object/);
+  const projectDir = makeTempDir();
+  runHub(['init'], { cwd: projectDir });
+  fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), 'null');
+  const result = runHub(['check', 'demo', '1'], { cwd: projectDir });
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stderr, /TypeError|Cannot read properties/);
+});

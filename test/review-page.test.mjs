@@ -112,3 +112,29 @@ test('script payloads in any text field are inert', () => {
   assert.ok(html.includes('&lt;script&gt;window.pwned=1&lt;/script&gt;'));
   assert.ok(html.includes('&lt;img src=x onerror=window.pwned=1&gt;'));
 });
+
+// ---- review r1: stale warning escaping, notes, author whitelist ----
+
+test('a file named in notes is not listed as unmentioned', () => {
+  const data = example();
+  data.decisions[0].files = data.decisions[0].files.filter((entry) => entry.match !== 'src/webhooks/webhook-sender.ts');
+  data.notes = { 'src/webhooks/webhook-sender.ts': 'Sends the webhook.' };
+  const html = render(data, makePr(), { reviewCommittedAt: '2026-01-02T10:00:00Z' });
+  assert.ok(!html.includes('class="card stale"'));
+});
+
+test('file names in the stale warning are escaped', () => {
+  const evil = 'src/<img src=x onerror=window.pwned=1>.ts';
+  const pr = { ...makePr(), files: [...makePr().files, ...parseDiff(addFile(evil, ['x']))] };
+  const html = render(example(), pr, { reviewCommittedAt: '2026-01-02T10:00:00Z' });
+  const warning = html.match(/<section class="card stale"[\s\S]*?<\/section>/)[0];
+  assert.ok(warning.includes('&lt;img src=x onerror=window.pwned=1&gt;'));
+  assert.ok(!warning.includes('<img'));
+});
+
+test('an author outside the allowed values is shown as unspecified and never echoed', () => {
+  const html = render({ ...example(), author: '"><script>window.pwned=1</script>' });
+  assert.ok(html.includes('data-source="unspecified"'));
+  assert.ok(html.includes('Author not specified'));
+  assert.ok(!html.includes('window.pwned=1</script>'));
+});

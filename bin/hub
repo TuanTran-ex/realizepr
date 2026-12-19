@@ -74,9 +74,9 @@ function doctor() {
   console.log(lines.join('\n')); process.exit(bad ? 1 : 0);
 }
 
-function addCiWorkflow(publisher, { printSnippet, confirmPublic }) {
+function addCiWorkflow(publisher, { printSnippet, confirmPublic, visibility: knownVisibility }) {
   const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
-  const visibility = PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public';
+  const visibility = knownVisibility ?? (PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public');
   const blocked = publisherBlockReason({ publisher, visibility, confirmedPublic: confirmPublic });
   if (blocked) fail(blocked, 2);
   const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version, warnPublic: PUBLIC_PUBLISHERS.includes(publisher) && visibility !== 'public' });
@@ -97,7 +97,7 @@ function addAgentFiles(tools) {
 }
 
 function addExtras(options) {
-  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent, confirmPublic: options.confirmPublic });
+  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent, confirmPublic: options.confirmPublic, visibility: options.visibility });
   if (options.agent) addAgentFiles(options.tools);
 }
 
@@ -112,6 +112,12 @@ function init(options) {
   const wantsExtras = options.ci || options.agent;
   const publisher = options.publisher || 'artifact';
   if (options.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
+  // a blocked publisher stops here, before anything is written (FR-023)
+  if (options.ci) {
+    options.visibility = PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public';
+    const blocked = publisherBlockReason({ publisher, visibility: options.visibility, confirmedPublic: options.confirmPublic });
+    if (blocked) fail(blocked, 2);
+  }
   // an existing config, under either name, is kept: a new file must not shadow the legacy one
   if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) return addExtras(options);
   if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);

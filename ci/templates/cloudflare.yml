@@ -36,17 +36,23 @@ jobs:
         run: |
           # only the PR's review data files (plain *.json files) are copied; its config and plugins are ignored
           data_dir=".realizepr/data"
-          for config_file in realizepr.config.json; do
+          for config_file in realizepr.config.json review-hub.config.json; do
             if [ -f "$config_file" ]; then
               data_dir="$(node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(c.dataDir || ".realizepr/data")' "$config_file")"
               break
             fi
           done
           mkdir -p "$data_dir"
-          if [ -d "realizepr-pr/$data_dir" ]; then
+          # the PR data folder must resolve (symlinks included) to a place inside the PR checkout
+          pr_root="$(realpath realizepr-pr)"
+          src_dir="$(realpath "realizepr-pr/$data_dir" 2>/dev/null || true)"
+          case "$src_dir/" in "$pr_root"/*) ;; *) src_dir="" ;; esac
+          if [ -n "$src_dir" ] && [ -d "$src_dir" ]; then
             # the commit time of each file lets the page warn when the description is older than the latest commit
-            find "realizepr-pr/$data_dir" -maxdepth 1 -type f -name '*.json' -print0 | while IFS= read -r -d '' file; do
+            find "$src_dir" -maxdepth 1 -type f -name '*.json' -print0 | while IFS= read -r -d '' file; do
               name="$(basename "$file")"
+              # a PR never replaces the base config, even when dataDir is "."
+              case "$name" in realizepr.config.json|review-hub.config.json) continue ;; esac
               cp "$file" "$data_dir/$name"
               git -C realizepr-pr log -1 --format=%cI -- "$data_dir/$name" > "$data_dir/$name.committed" 2>/dev/null || true
             done
@@ -65,7 +71,12 @@ jobs:
         run: realizepr ci-missing
       - name: Check the page is complete
         if: steps.export.outputs.found == 'true'
-        run: realizepr check "$GITHUB_REPOSITORY" "$PR_NUMBER"
+        run: |
+          # exit 2 = files not grouped or without an explanation: shown on the page as a warning, never a red CI (FR-003)
+          status=0
+          realizepr check "$GITHUB_REPOSITORY" "$PR_NUMBER" || status=$?
+          if [ "$status" -eq 2 ]; then echo "::warning::The review page is incomplete: some changed files are not explained."; exit 0; fi
+          exit "$status"
       - name: Deploy to Cloudflare Pages
         if: steps.export.outputs.found == 'true'
         env:

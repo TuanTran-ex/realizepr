@@ -116,13 +116,27 @@ test('a private repo choosing pages or cloudflare without confirmation stops and
     assert.match(result.stderr, /--confirm-public/);
     assert.equal(workflow, null);
     assert.ok(!fs.existsSync(path.join(projectDir, '.github')));
+    // nothing else is left behind either: no config and no .realizepr folder
+    assert.deepEqual(fs.readdirSync(projectDir), [], publisher);
   }
+});
+
+test('a public repo choosing pages needs no confirmation flag', () => {
+  const projectDir = makeTempDir('realizepr-public-');
+  const binDir = makeTempDir('realizepr-fakegh-');
+  fs.writeFileSync(path.join(binDir, 'gh'), '#!/bin/sh\necho false\n', { mode: 0o755 });
+  const result = runHub(['init', '--ci', '--publisher', 'pages'], { cwd: projectDir, env: { PATH: `${binDir}${path.delimiter}${process.env.PATH}` } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(fs.existsSync(path.join(projectDir, 'realizepr.config.json')));
+  assert.ok(fs.existsSync(path.join(projectDir, '.github', 'workflows', 'realizepr.yml')));
+  assert.ok(!fs.readFileSync(path.join(projectDir, '.github', 'workflows', 'realizepr.yml'), 'utf8').includes('readable by anyone'), 'no public warning for a public repo');
 });
 
 test('a confirmed public publisher writes a warning into the workflow; artifact needs no confirmation', () => {
   const { workflow } = initWorkflow('--publisher', 'pages');
   assert.ok(workflow.includes('::warning::') && workflow.includes('--confirm-public'));
-  assert.ok(!initWorkflow().workflow.includes('::warning::'));
+  const artifact = initWorkflow().workflow;
+  assert.ok(!artifact.includes('--confirm-public') && !artifact.includes('readable by anyone'), 'artifact has no public-publishing warning');
 });
 
 test('visibility: only an explicit "false" from gh means public; failures count as private', () => {
@@ -180,5 +194,67 @@ test('a PR that edits the config or plugins does not change what CI reads', () =
     // the PR's data file arrives with a commit-time sidecar; nothing else (no .txt, no symlink) does
     assert.deepEqual(fs.readdirSync(path.join(workDir, 'data')).sort(), ['repo-1.json', 'repo-1.json.committed'], publisher);
     assert.ok(!fs.existsSync(path.join(workDir, 'evil')) && !fs.existsSync(path.join(workDir, 'evil.mjs')), publisher);
+  }
+});
+
+function takeIn(workflow, files, links = {}) {
+  const workDir = makeTempDir('realizepr-take-');
+  for (const [file, content] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(workDir, file)), { recursive: true }); fs.writeFileSync(path.join(workDir, file), content); }
+  for (const [link, target] of Object.entries(links)) { fs.mkdirSync(path.dirname(path.join(workDir, link)), { recursive: true }); fs.symlinkSync(target, path.join(workDir, link)); }
+  const result = spawnSync('bash', ['-e', '-c', takeScript(workflow)], { cwd: workDir, encoding: 'utf8' });
+  return { workDir, result };
+}
+
+test('the legacy review-hub.config.json decides the data folder when it is the only config', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const { workDir, result } = takeIn(workflow, { 'review-hub.config.json': JSON.stringify({ dataDir: 'legacy' }), 'realizepr-pr/legacy/repo-1.json': '{}', 'realizepr-pr/.realizepr/data/other-1.json': '{}' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(fs.existsSync(path.join(workDir, 'legacy', 'repo-1.json')), publisher);
+    assert.ok(!fs.existsSync(path.join(workDir, '.realizepr', 'data', 'other-1.json')), publisher);
+  }
+});
+
+test('with dataDir "." the PR cannot replace the base config', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const baseConfig = JSON.stringify({ dataDir: '.' });
+    const { workDir, result } = takeIn(workflow, { 'realizepr.config.json': baseConfig, 'review-hub.config.json': baseConfig, 'realizepr-pr/realizepr.config.json': '{"plugins":["./evil.mjs"]}', 'realizepr-pr/review-hub.config.json': '{"plugins":["./evil.mjs"]}', 'realizepr-pr/repo-1.json': '{}' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(workDir, 'realizepr.config.json'), 'utf8'), baseConfig, publisher);
+    assert.equal(fs.readFileSync(path.join(workDir, 'review-hub.config.json'), 'utf8'), baseConfig, publisher);
+    assert.ok(fs.existsSync(path.join(workDir, 'repo-1.json')), publisher);
+  }
+});
+
+test('a data folder that is a symlink out of the PR checkout is not read', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const outside = makeTempDir('realizepr-outside-');
+    fs.writeFileSync(path.join(outside, 'secret-1.json'), '{"secret":true}');
+    const { workDir, result } = takeIn(workflow, { 'realizepr.config.json': JSON.stringify({ dataDir: '.realizepr/data' }) }, { 'realizepr-pr/.realizepr': outside });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(!fs.existsSync(path.join(workDir, '.realizepr', 'data', 'secret-1.json')), publisher);
+  }
+});
+
+function checkStepScript(workflow) {
+  const block = workflow.split('- name: Check the page is complete')[1].split('run: |\n')[1].split('\n      - ')[0];
+  return block.replace(/^ {10}/gm, '');
+}
+
+test('the CI check step stays green for an incomplete page (exit 2) and red for a broken file (exit 1)', () => {
+  for (const publisher of listPublishers(repoRoot)) {
+    const { workflow } = initWorkflow('--publisher', publisher);
+    const binDir = makeTempDir('realizepr-fake-');
+    const run = (code) => {
+      fs.writeFileSync(path.join(binDir, 'realizepr'), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+      return spawnSync('bash', ['-e', '-c', checkStepScript(workflow)], { env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', PR_NUMBER: '1' }, encoding: 'utf8' });
+    };
+    assert.equal(run(0).status, 0, publisher);
+    const incomplete = run(2);
+    assert.equal(incomplete.status, 0, publisher);
+    assert.match(incomplete.stdout, /::warning::/);
+    assert.equal(run(1).status, 1, publisher);
   }
 });
