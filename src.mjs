@@ -9,12 +9,15 @@ import { loadStrings, makeT, clientStrings } from './i18n.mjs';
 import { SCHEMA_VERSION, checkReviewFile, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
+import { chatGate, fullCommand, consentNotice } from './chat.mjs';
 
 // Active config + strings. Re-run init() to switch project (the CLI calls it once at start).
-export let config, ROOT, DATA, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
+export let config, ROOT, DATA, OPENED, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
 export function init(startDir = process.cwd()) {
   config = loadConfig(startDir);
   ROOT = config.toolRoot; DATA = config.dataDir; SITE = config.outDir; CACHE = config.cacheDir;
+  // review files fetched by `realizepr open` live in the cache (never committed); the project's own data folder wins on a clash
+  OPENED = path.join(CACHE, 'opened');
   const strings = loadStrings(config);
   t = makeT(strings); CLIENT_STRINGS = clientStrings(strings);
   TEST_RE = new RegExp(config.testPattern);
@@ -33,11 +36,16 @@ const gh = (args) => {
 
 // ---- PR facts (auto, zero tokens). Cached per head commit. ----
 // data file of a review (looked up by repo + pr); null when none
+export function listDataFiles() {
+  const names = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder).filter((file) => file.endsWith('.json')) : []);
+  const own = names(DATA);
+  return [...own, ...names(OPENED).filter((file) => !own.includes(file))].sort();
+}
+export const dataPathOf = (name) => path.join(fs.existsSync(path.join(DATA, name)) || !fs.existsSync(path.join(OPENED, name)) ? DATA : OPENED, name);
+
 export function lookupData(repo, number) {
-  if (!fs.existsSync(DATA)) return null;
-  for (const name of fs.readdirSync(DATA)) {
-    if (!name.endsWith('.json')) continue;
-    try { const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); if (data.repo === repo && String(data.pr) === String(number)) return data; } catch { /* skip */ }
+  for (const name of listDataFiles()) {
+    try { const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8')); if (data.repo === repo && String(data.pr) === String(number)) return data; } catch { /* skip */ }
   }
   return null;
 }
@@ -203,10 +211,17 @@ export function fileContent(repo, number, filePath) {
   return { meta, file, content: fileContentFor({ repo, meta, file }) };
 }
 
+// the consent notice for the page: full command, provider, data sent and how to turn chat off (FR-012)
+export const chatNotice = () => consentNotice(config, t('chat.system', { language: t('meta.languageName') }));
+
 // ---- ask the configured chat command about one file (default: headless claude CLI, no tools, neutral cwd) ----
 export function askAbout({ repo, pr, filePath, question, history = [] }) {
   const chat = config.chat;
-  if (!chat.enabled) return Promise.reject(new Error(t('err.chatDisabled')));
+  // nothing is sent before this person agreed to the command that will run (FR-012, FR-013)
+  const gate = chatGate(config);
+  if (gate.state === 'disabled') return Promise.reject(new Error(t('err.chatDisabled')));
+  if (gate.state === 'not-configured') return Promise.reject(Object.assign(new Error(t('err.chatNotConfigured')), { code: 'NOT_CONFIGURED' }));
+  if (gate.state !== 'ready') return Promise.reject(Object.assign(new Error(t('err.chatConsent')), { code: 'CONSENT' }));
   const { meta, file, content } = fileContent(repo, pr, filePath);
   const cut = (text, limit) => (text.length > limit ? text.slice(0, limit) + '\n…(truncated)' : text);
   const prompt = [
@@ -219,15 +234,16 @@ export function askAbout({ repo, pr, filePath, question, history = [] }) {
     '--- CURRENT QUESTION ---', question,
   ].join('\n');
   const system = t('chat.system', { language: t('meta.languageName') });
-  const args = chat.args.map((arg) => arg.split('{model}').join(chat.model).split('{system}').join(system));
+  const [command, ...args] = fullCommand(gate.provider, config, system);
   return new Promise((resolve, reject) => {
-    const child = spawn(chat.command, args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error(t('err.chatTimeout'))); }, chat.timeoutSeconds * 1000);
+    const timer = setTimeout(() => { child.kill(); reject(Object.assign(new Error(t('err.chatTimeout', { seconds: chat.timeoutSeconds })), { code: 'TIMEOUT' })); }, chat.timeoutSeconds * 1000);
     child.stdout.on('data', (chunk) => (out += chunk));
     child.stderr.on('data', (chunk) => (err += chunk));
-    child.on('error', (error) => { clearTimeout(timer); reject(error); });
-    child.on('close', (code) => { clearTimeout(timer); code === 0 && out.trim() ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || t('err.chatExit', { command: chat.command, code }))); });
+    // FR-014: a missing command is explained with the fix, not with a raw system error
+    child.on('error', (error) => { clearTimeout(timer); reject(error.code === 'ENOENT' ? Object.assign(new Error(t('err.chatMissing', { command })), { code: 'MISSING' }) : error); });
+    child.on('close', (code) => { clearTimeout(timer); code === 0 && out.trim() ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || t('err.chatExit', { command, code }))); });
     // a command may exit without reading the prompt; its exit code, reported above, says what went wrong
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
@@ -424,9 +440,11 @@ function renderGuide(guide) {
 // When the review file was last committed: a CI sidecar "<file>.committed" (the data file is copied there
 // without history), else git history of the file; null when unknown (an uncommitted file counts as fresh).
 export function reviewFileTime(name) {
-  const sidecar = path.join(DATA, `${name}.committed`);
+  const folder = path.dirname(dataPathOf(name));
+  const sidecar = path.join(folder, `${name}.committed`);
   try {
     if (fs.existsSync(sidecar)) { const text = fs.readFileSync(sidecar, 'utf8').trim(); return Number.isNaN(Date.parse(text)) ? null : text; }
+    if (folder !== DATA) return null;
     const text = execFileSync('git', ['-C', DATA, 'log', '-1', '--format=%cI', '--', name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return text || null;
   } catch { return null; }
@@ -526,6 +544,7 @@ function renderReviewPage(data, pr, options = {}) {
 </div>
 ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
   <header><div class="dh"><span class="dt">${t('drawer.title')}</span><code id="dfile"></code></div><div class="dact"><button id="dclear">${t('drawer.clear')}</button><button id="dclose">${t('drawer.close')}</button></div></header>
+  <div id="dconsent" hidden></div>
   <div id="dintro"><p>${t('drawer.intro')}</p><div class="chips"></div></div>
   <div id="dlog" aria-live="polite"></div>
   <footer><textarea id="dinput" rows="2" placeholder="${t('drawer.placeholder')}"></textarea><div class="dsend"><span class="hint">${t('drawer.hint')}</span><button class="primary" id="dsend">${t('drawer.send')}</button></div></footer>
@@ -556,7 +575,7 @@ function page(title, body, { liveReload = true } = {}) {
 // build the page of one data file (used by check); errors are thrown to the caller
 export function buildOne(name) {
   fs.mkdirSync(SITE, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true });
-  const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
+  const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8'));
   checkReviewFile(data, name);
   const outFile = path.join(SITE, name.replace(/\.json$/, '.html'));
   fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr), { reviewCommittedAt: reviewFileTime(name) }));
@@ -566,10 +585,10 @@ export function buildOne(name) {
 export function buildAll({ static: staticMode = false } = {}) {
   fs.mkdirSync(SITE, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true }); fs.mkdirSync(DATA, { recursive: true });
   const entries = [];
-  for (const name of fs.readdirSync(DATA).filter((file) => file.endsWith('.json')).sort()) {
+  for (const name of listDataFiles()) {
     const out = `${name.replace(/\.json$/, '')}.html`;
     try {
-      const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
+      const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8'));
       checkReviewFile(data, name);
       const pr = fetchPr(data.repo, data.pr);
       fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode, reviewCommittedAt: reviewFileTime(name) }));
@@ -586,7 +605,7 @@ export function exportPage(repo, number) {
   const data = lookupData(repo, number);
   if (!data) return null;
   checkReviewFile(data, `${repo.split('/').at(-1)}-${number}.json`);
-  const name = fs.readdirSync(DATA).find((file) => { try { const candidate = JSON.parse(fs.readFileSync(path.join(DATA, file), 'utf8')); return file.endsWith('.json') && candidate.repo === repo && String(candidate.pr) === String(number); } catch { return false; } });
+  const name = listDataFiles().find((file) => { try { const candidate = JSON.parse(fs.readFileSync(dataPathOf(file), 'utf8')); return candidate.repo === repo && String(candidate.pr) === String(number); } catch { return false; } });
   return renderReview(data, fetchPr(data.repo, data.pr), { static: true, reviewCommittedAt: name ? reviewFileTime(name) : null });
 }
 

@@ -26,6 +26,8 @@ export const DEFAULTS = {
   ci: { remindMissing: true },
   // Claude Code hook: commands that open a pull request. Add your team's own PR script here.
   agent: { prCommands: ['gh pr create'] },
+  // The background server started by `up` stops itself after this many minutes without a request (FR-028).
+  server: { idleMinutes: 30 },
   language: 'en',
   defaultRepo: null,
   testPattern: '(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)',
@@ -36,6 +38,8 @@ export const DEFAULTS = {
     // {model} and {system} are replaced; the prompt is written to stdin; the answer is read from stdout.
     args: ['-p', '--model', '{model}', '--tools', '', '--no-session-persistence', '--disable-slash-commands', '--setting-sources', '', '--system-prompt', '{system}'],
     timeoutSeconds: 120,
+    // Optional second provider: { "command": "my-ai", "args": [] } (prompt on stdin, answer on stdout). `claude` is always available.
+    custom: null,
   },
 };
 
@@ -61,7 +65,7 @@ export function loadConfig(startDir = process.cwd()) {
     catch (error) { throw new Error(`${file}: invalid JSON (${error.message})`); }
   }
   const projectRoot = file ? path.dirname(file) : path.resolve(startDir);
-  const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) } };
+  const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) }, server: { ...DEFAULTS.server, ...(user.server || {}) } };
   const resolveDir = (value) => path.resolve(projectRoot, value);
   return {
     ...merged,

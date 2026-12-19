@@ -8,5 +8,6 @@
   "allowedRepoPaths": [],
   "ci": { "remindMissing": true },
   "agent": { "prCommands": ["gh pr create"] },
+  "server": { "idleMinutes": 30 },
   "chat": { "enabled": true, "command": "claude", "model": "haiku" }
 }
