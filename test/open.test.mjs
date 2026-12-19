@@ -209,3 +209,23 @@ test('a fetched file that was already in the opened folder is not deleted when o
     assert.ok(fs.existsSync(kept));
   } finally { child.kill('SIGKILL'); }
 });
+
+test('on reuse, open waits for the server to build the new page and never hands out an older one', async () => {
+  const projectDir = makeLocalProject();
+  const fake = makeFakeGh(fixtures());
+  const dir = makeTempDir('realizepr-browser-');
+  const seen = path.join(dir, 'seen.html');
+  const script = path.join(dir, 'browser.sh');
+  fs.writeFileSync(script, `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'fetch(process.argv[1]).then((r) => r.text()).then((t) => require("fs").writeFileSync(process.argv[2], t))' "$1" "${seen}"\n`, { mode: 0o755 });
+  await withServe(projectDir, async (port) => {
+    const site = path.join(projectDir, '.realizepr', 'site', 'widgets-7.html');
+    fs.writeFileSync(site, '<html>STALE PAGE</html>');
+    fs.utimesSync(site, new Date('2020-01-01'), new Date('2020-01-01'));
+    const result = spawnSync(process.execPath, [binHubPath, 'open', '7'], { cwd: projectDir, encoding: 'utf8', timeout: 30000, env: { ...process.env, ...fake.env, REALIZEPR_BROWSER: script } });
+    assert.equal(result.status, 0, result.stderr);
+    await waitFor(() => fs.existsSync(seen));
+    const html = fs.readFileSync(seen, 'utf8');
+    assert.ok(!html.includes('STALE PAGE'), 'the older page was not handed out');
+    assert.ok(html.includes('Local review of the retry change'));
+  }, [], fake.env);
+});

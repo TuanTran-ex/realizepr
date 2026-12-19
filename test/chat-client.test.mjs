@@ -33,7 +33,7 @@ function load(respond) {
   const fetch = async (url, init) => { calls.push({ url, init }); return respond(url, init); };
   vm.runInNewContext(SOURCE, { window, document, fetch, JSON, Math, Map, console });
   const drawer = get('drawer');
-  return { window, calls, askButton, consent: get('dconsent'), footer: drawer.querySelector('footer'), log: get('dlog'), send: get('dsend'), input: get('dinput'), drawer };
+  return { window, calls, askButton, dclose: get('dclose'), consent: get('dconsent'), footer: drawer.querySelector('footer'), log: get('dlog'), send: get('dsend'), input: get('dinput'), drawer };
 }
 const reply = (body, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
 const notice = (state, extra = {}) => ({ state, selected: 'claude', providers: [{ id: 'claude', builtIn: true, command: ['claude', '-p'] }], data: ['file content', 'diff'], ...extra });
@@ -98,4 +98,32 @@ test('declining posts the refusal and shows the declined view with a way back', 
   assert.equal(page.footer.hidden, true);
   page.consent.querySelector('#dreview').onclick();
   assert.match(page.consent.innerHTML, /dagree/);
+});
+
+test('a ready state from the server opens the chat box and no consent panel', async () => {
+  const page = load(() => reply(notice('ready')));
+  page.askButton.onclick(); await tick(); await tick();
+  assert.equal(page.footer.hidden, false);
+  assert.equal(page.consent.hidden, true);
+});
+
+test('an old answer about the chat state never overwrites a newer one', async () => {
+  const waiting = [];
+  const page = load(() => new Promise((resolve) => waiting.push(resolve)));
+  page.askButton.onclick(); await tick();                  // request 1 (will say "ready"), then the drawer is closed
+  page.dclose.onclick(); await tick();
+  page.askButton.onclick(); await tick();                  // request 2 (will say "disabled")
+  waiting[1](reply(notice('disabled'))); await tick();
+  waiting[0](reply(notice('ready'))); await tick();        // arrives late
+  assert.equal(page.footer.hidden, true, 'the late "ready" is ignored');
+  assert.match(page.consent.innerHTML, /c\.chat\.disabled\.title/);
+});
+
+test('an answer that arrives after the drawer was closed does not touch the page', async () => {
+  const waiting = [];
+  const page = load(() => new Promise((resolve) => waiting.push(resolve)));
+  page.askButton.onclick(); await tick();
+  page.dclose.onclick(); await tick();
+  waiting[0](reply(notice('ready'))); await tick();
+  assert.equal(page.footer.hidden, true);
 });

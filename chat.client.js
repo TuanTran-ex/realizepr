@@ -88,9 +88,14 @@
     };
     consent.querySelector('#dagree').onclick = () => decide('accepted'); consent.querySelector('#ddecline').onclick = () => decide('declined');
   };
+  let gateRequest = 0; // only the newest answer counts: an older one must not overwrite what the drawer shows now
   const checkGate = async () => {
-    try { const response = await fetch('/__chat'); if (!response.ok) throw new Error(String(response.status)); renderGate(await response.json()); }
-    catch { renderGate(null); }
+    const mine = ++gateRequest;
+    let notice = null;
+    try { const response = await fetch('/__chat'); if (!response.ok) throw new Error(String(response.status)); notice = await response.json(); }
+    catch { notice = null; }
+    if (mine !== gateRequest || drawer.hidden) return;
+    renderGate(notice);
   };
   const open = (filePath) => {
     const previous = current; current = filePath;
@@ -100,7 +105,7 @@
     if (previous) refreshButton(previous); refreshButton(filePath);
     checkGate();
   };
-  const close = () => { drawer.hidden = true; document.body.classList.remove('drawer-open'); if (current) refreshButton(current); };
+  const close = () => { gateRequest++; drawer.hidden = true; document.body.classList.remove('drawer-open'); if (current) refreshButton(current); };
 
   const ask = async (question) => {
     const filePath = current, conversation = conversationOf(filePath);
