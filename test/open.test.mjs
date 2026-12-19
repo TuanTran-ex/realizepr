@@ -82,6 +82,7 @@ test('with a server already running, open reuses it, says so, and leaves it runn
     const result = runOpen(projectDir, fake, browser);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, new RegExp(`using the existing server \\(PID ${server.pid}, port ${port}\\): http://127\\.0\\.0\\.1:${port}/widgets-7\\.html`));
+    await waitFor(() => browser.opened().length > 0); // the browser starts on its own, a moment after open exits
     assert.deepEqual(browser.opened(), [`http://127.0.0.1:${port}/widgets-7.html`]);
     assert.equal((await httpGet(port, '/widgets-7.html')).status, 200);
     process.kill(server.pid, 0); // still alive: open did not stop a server it does not own
