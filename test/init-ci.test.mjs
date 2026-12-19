@@ -231,7 +231,8 @@ test('a data folder that is a symlink out of the PR checkout is not read', () =>
   for (const publisher of listPublishers(repoRoot)) {
     const { workflow } = initWorkflow('--publisher', publisher);
     const outside = makeTempDir('realizepr-outside-');
-    fs.writeFileSync(path.join(outside, 'secret-1.json'), '{"secret":true}');
+    fs.mkdirSync(path.join(outside, 'data'));
+    fs.writeFileSync(path.join(outside, 'data', 'secret-1.json'), '{"secret":true}');
     const { workDir, result } = takeIn(workflow, { 'realizepr.config.json': JSON.stringify({ dataDir: '.realizepr/data' }) }, { 'realizepr-pr/.realizepr': outside });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!fs.existsSync(path.join(workDir, '.realizepr', 'data', 'secret-1.json')), publisher);

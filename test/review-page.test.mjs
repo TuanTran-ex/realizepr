@@ -138,3 +138,12 @@ test('an author outside the allowed values is shown as unspecified and never ech
   assert.ok(html.includes('Author not specified'));
   assert.ok(!html.includes('window.pwned=1</script>'));
 });
+
+test('the commit and review dates in the stale warning are escaped', () => {
+  // Date.parse accepts a trailing parenthesised comment, so markup can ride along with a valid date
+  const html = render(example(), makePr({ headCommittedAt: '2026-01-02 10:00:00 (<b id=head>)' }), { reviewCommittedAt: '2026-01-01 10:00:00 (<i id=review>)' });
+  const warning = html.match(/<section class="card stale"[\s\S]*?<\/section>/)[0];
+  assert.ok(warning.includes('is newer than this review file'));
+  assert.ok(warning.includes('&lt;b id=head&gt;') && warning.includes('&lt;i id=review&gt;'));
+  assert.ok(!warning.includes('<b id=') && !warning.includes('<i id='));
+});
