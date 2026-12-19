@@ -19,7 +19,7 @@ const CODE_EXT = /\.(m?[jt]sx?|cjs|py|rb|go|rs|java|kt|swift|php|cs|c|cc|cpp|h|h
 const KINDS = [
   ['generated', /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|npm-shrinkwrap\.json|composer\.lock|Gemfile\.lock|poetry\.lock|Cargo\.lock)$|\.min\.(js|css)$|(^|\/)(dist|build|vendor|node_modules)\//i],
   ['docs', /\.(md|mdx|rst|txt)$|(^|\/)docs?\//i],
-  ['security', /(^|[\/._-])(auth\w*|login|logout|session|token|crypto\w*|permission\w*|password\w*|credential\w*|secret\w*|acl|oauth\w*)([\/._-]|$)|(^|\/)\.env/i],
+  ['security', /(^|[\/._-])(auth(?!or)\w*|login|logout|session|token|crypto\w*|permission\w*|password\w*|credential\w*|secret\w*|acl|oauth\w*)([\/._-]|$)|(^|\/)\.env/i],
   ['migration', /(^|\/)(migrations?|db\/migrate)\/|\.sql$|(^|[\/._-])schema\.(prisma|rb)$/i],
   ['config', /(^|\/)\.github\/|(^|\/)(Dockerfile|Makefile)$|\.ya?ml$|\.toml$|\.ini$|(^|[\/._-])config([\/._-]|$)|(^|\/)(package\.json|tsconfig[^/]*\.json)$/i],
 ];
@@ -47,7 +47,9 @@ const round1 = (value) => Math.round(value * 10) / 10;
 
 // relative imports found in the diff lines of a file (added and context lines), resolved against the changed files
 const JS_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"]([^'"]+)['"]/g;
-const PY_IMPORT = /^\s*from\s+(\.+)([\w.]*)\s+import\b/;
+const PY_IMPORT = /^\s*from\s+(\.+)([\w.]*)\s+import\s+(.*)$/;
+const JS_FILE = /\.(m?[jt]sx?|cjs)$/i;
+const PY_FILE = /\.py$/i;
 const JS_TRY = ['', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.json', '/index.js', '/index.mjs', '/index.ts', '/index.tsx'];
 
 function importedPaths(file, known) {
@@ -57,18 +59,20 @@ function importedPaths(file, known) {
   for (const line of file.lines || []) {
     if (line.startsWith('-') || line.startsWith('@@')) continue;
     const text = line.slice(1);
-    if (CODE_EXT.test(file.path) && !file.path.endsWith('.py')) {
+    if (JS_FILE.test(file.path)) {
       for (const match of text.matchAll(JS_IMPORT)) {
         if (!match[1].startsWith('.')) continue;
         const target = path.posix.normalize(path.posix.join(dir, match[1]));
         add(JS_TRY.map((suffix) => target + suffix));
       }
-    } else if (file.path.endsWith('.py')) {
+    } else if (PY_FILE.test(file.path)) {
       const match = text.match(PY_IMPORT);
       if (match) {
         const up = path.posix.join(dir, ...Array(Math.max(match[1].length - 1, 0)).fill('..'));
-        const target = path.posix.normalize(path.posix.join(up, match[2].replaceAll('.', '/')));
-        add([`${target}.py`, `${target}/__init__.py`]);
+        const base = path.posix.normalize(path.posix.join(up, match[2].replaceAll('.', '/')));
+        if (match[2]) add([`${base}.py`, `${base}/__init__.py`]); else add([`${base}/__init__.py`]);
+        // `from . import util` and `from .pkg import a, b` name modules of the package
+        for (const name of match[3].replace(/[()]/g, '').split(',').map((part) => part.trim().split(/\s+as\s+/)[0]).filter((part) => /^\w+$/.test(part))) add([`${base}/${name}.py`, `${base}/${name}/__init__.py`]);
       }
     }
   }
@@ -93,14 +97,15 @@ export function scoreFiles({ files, weights = DEFAULT_WEIGHTS, flags = new Map()
     give('path', POINTS.path[kind] ?? 0, { key: `prio.r.path.${kind}`, vars: {} });
     if (['source', 'security', 'migration'].includes(kind)) {
       const stem = path.posix.basename(file.path).replace(/\.[^.]+$/, '').toLowerCase();
-      if (stem.length >= 2 && !testStems.some((name) => name.includes(stem))) give('tests', POINTS.tests, { key: 'prio.r.noTest', vars: {} });
+      const stemRe = new RegExp(`(^|[^a-z0-9])${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
+      if (stem.length >= 2 && !testStems.some((name) => stemRe.test(name))) give('tests', POINTS.tests, { key: 'prio.r.noTest', vars: {} });
     }
     const count = importers.get(file.path);
     if (count) give('imports', Math.min(count, POINTS.imports), { key: 'prio.r.imports', vars: { n: count } });
     const flag = flags.get(file.path);
     if (flag !== undefined) give('flag', POINTS.flag, { key: 'prio.r.flag', vars: { text: flag }, source: 'author' });
     parts.sort((a, b) => b.points - a.points);
-    return { path: file.path, kind, score: round1(parts.reduce((sum, part) => sum + part.points, 0)), flagged: flag !== undefined, reasons: parts };
+    return { path: file.path, kind, score: round1(parts.reduce((sum, part) => sum + part.points, 0)), flagged: parts.some((part) => part.signal === 'flag'), reasons: parts };
   });
 }
 

@@ -466,7 +466,7 @@ function renderReadFirst(scored) {
   const alike = scored.length > 1 && allScoresEqual(scored);
   const reasonText = (reason) => t(reason.key, reason.vars);
   const items = scored.map((entry) => `<li${entry.flagged ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
-  return `<section class="card readfirst" id="readfirst"><header><span class="tag">${t('prio.tag')}</span><h2>${t('prio.title')}</h2></header>
+  return `<section class="card readfirst" id="readfirst"><header>${alike ? '' : `<span class="tag">${t('prio.tag')}</span>`}<h2>${t('prio.title')}</h2></header>
     <p class="sub">${alike ? t('prio.same') : t('prio.sub')}</p><${alike ? 'ul' : 'ol'} class="prio">${items}</${alike ? 'ul' : 'ol'}></section>`;
 }
 
@@ -515,7 +515,7 @@ function renderReviewPage(data, pr, options = {}) {
   const restHtml = rest.length ? `<section class="card" data-ungrouped="1"><header><span class="tag">${t('rest.tag')}</span><h2>${t('rest.title', { n: rest.length })}</h2></header>
     <p class="sub">${t('rest.sub')}</p><div class="files">${rest.map((file) => renderFile(file, { what: notes[file.path] }, key)).join('')}</div></section>` : '';
   const skipHtml = skipFiles.length ? `<details class="card skip"><summary><h2 style="display:inline">${t('skip.title', { n: skipFiles.length })}</h2></summary>
-    ${skipFiles.map((file) => `<p><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
+    ${skipFiles.map((file) => `<p id="${fileAnchor(file.path)}"><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
 
   // FR-006..FR-008: every file scored by rule, listed highest first with the reason for each
   const flags = collectFlags(data.decisions, pr.files.map((file) => file.path), (filePath, pattern) => matches(filePath, [pattern]));
@@ -570,6 +570,7 @@ ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
 <script>window.__I18N__=${JSON.stringify(CLIENT_STRINGS).replace(/</g, '\\u003c')};window.T=(key,vars)=>{let text=window.__I18N__[key]??key;if(typeof text!=='string')return text;for(const name in vars)text=text.split('{'+name+'}').join(vars[name]);return text};</script>
 <script>window.__REVIEW__=${JSON.stringify({ key, total, titles: (data.decisions || []).map((d) => d.title), pr: data.pr, repo: data.repo, sha: pr.meta.headRefOid }).replace(/</g, '\\u003c')};</script>
 <script>${CLIENT_JS}</script>
+<script>${OPEN_HASH_JS}</script>
 <script>${CHAT_JS}</script>
 <script>window.__GRAPH__=${JSON.stringify(graph.json).replace(/</g, '\\u003c')};</script>
 <script>${GRAPH_JS}</script>`, { liveReload: !staticRender });
@@ -645,6 +646,9 @@ const GRAPH_JS = fs.readFileSync(path.join(ROOT, 'graph.client.js'), 'utf8');
 const CHAT_JS = fs.readFileSync(path.join(ROOT, 'chat.client.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
 
+// Opens the file block a "Read first" link points to (also a skipped file inside its folded list), on click, on a hash change and on load.
+export const OPEN_HASH_JS = `(()=>{const openHash=()=>{const e=location.hash&&document.getElementById(decodeURIComponent(location.hash.slice(1)));if(!e)return;for(let n=e;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;e.scrollIntoView()};addEventListener('hashchange',openHash);document.querySelectorAll('a.goto').forEach(a=>a.addEventListener('click',()=>setTimeout(openHash,0)));openHash()})();`;
+
 const CLIENT_JS = `(()=>{const R=window.__REVIEW__,S=window.localStorage;const g=(k)=>{try{return JSON.parse(S.getItem('rh:'+k))}catch{return null}},s=(k,v)=>{try{S.setItem('rh:'+k,JSON.stringify(v))}catch{}};
 document.querySelectorAll('input[type=checkbox][data-k]').forEach(c=>{c.checked=!!g(c.dataset.k);c.onchange=()=>s(c.dataset.k,c.checked)});
 const vs=[...document.querySelectorAll('.verdict')];
@@ -657,7 +661,6 @@ document.querySelectorAll('.fullview[data-loaded]').forEach(box=>box.querySelect
 document.querySelectorAll('.fvbtn').forEach(btn=>btn.onclick=async()=>{const d=btn.closest('details'),box=d.querySelector('.fullview');if(d.classList.contains('showfull')){d.classList.remove('showfull');btn.textContent=T('c.fullFile');return}
 if(!box.dataset.loaded){btn.textContent=T('c.loading');try{const ck=R.repo+'@'+R.sha+':'+btn.dataset.path;let html=await idbGet(ck);if(html==null){const r=await fetch('/__file?repo='+encodeURIComponent(R.repo)+'&pr='+R.pr+'&path='+encodeURIComponent(btn.dataset.path));if(!r.ok)throw new Error(await r.text());html=await r.text();idbSet(ck,html)}box.innerHTML=html;box.dataset.loaded=1;box.querySelectorAll('tr.foldrow').forEach(tr=>tr.onclick=()=>{box.querySelectorAll('tr.h[data-g="'+tr.dataset.g+'"]').forEach(x=>x.classList.remove('h'));tr.remove()})}catch(e){btn.textContent=T('c.fullFile');alert(T('c.loadFail',{error:e.message}));return}}
 d.classList.add('showfull');btn.textContent=T('c.fullDiffFile')});
-const openHash=()=>{const e=location.hash&&document.getElementById(location.hash.slice(1));if(e&&e.tagName==='DETAILS'){e.open=true;e.scrollIntoView()}};addEventListener('hashchange',openHash);document.querySelectorAll('a.goto').forEach(a=>a.onclick=()=>setTimeout(openHash,0));
 document.getElementById('copy').onclick=async()=>{const out=[T('c.report.title',{repo:R.repo,pr:R.pr})];vs.forEach((v,i)=>{const st=g(v.dataset.k)||{};out.push((i+1)+'. '+R.titles[i]+': '+(st.v==='ok'?T('c.report.ok'):st.v==='ask'?T('c.report.fix'):T('c.report.unseen'))+(st.n?' — '+st.n:''))});const t=out.join('\\n');try{await navigator.clipboard.writeText(t);document.getElementById('copy').textContent=T('c.copied')}catch{prompt(T('c.copyPrompt'),t)}}})()`;
 
 const INDEX_JS = `document.querySelectorAll('[data-prog]').forEach(e=>{try{const n=JSON.parse(localStorage.getItem('rh:'+e.dataset.prog+':done'))||0;e.textContent=n+'/'+e.dataset.total}catch{}})`;

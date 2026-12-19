@@ -69,7 +69,10 @@ export function loadConfig(startDir = process.cwd()) {
   }
   const projectRoot = file ? path.dirname(file) : path.resolve(startDir);
   const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) }, server: { ...DEFAULTS.server, ...(user.server || {}) } };
-  merged.priority = { weights: resolveWeights(user.priority?.weights) }; // a bad weight stops here and names the field
+  // a wrong type, an unknown key or a bad weight stops here and names the field
+  if (user.priority !== undefined && (user.priority === null || typeof user.priority !== 'object' || Array.isArray(user.priority))) throw new Error('priority must be an object like { "weights": { ... } }');
+  for (const key of Object.keys(user.priority || {})) if (key !== 'weights') throw new Error(`priority.${key} is not a setting (use priority.weights)`);
+  merged.priority = { weights: resolveWeights(user.priority?.weights) };
   const resolveDir = (value) => path.resolve(projectRoot, value);
   return {
     ...merged,

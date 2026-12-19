@@ -189,3 +189,71 @@ test('scoring 200 files with imports among them stays well under a second', () =
   assert.ok(Date.now() - started < 1000);
   assert.ok(scored.every((entry) => signalsOf(entry).includes('imports')), 'a ring of imports: each file is imported once');
 });
+
+// ---- review round 1: precise behaviour of the import, test and flag signals ----
+
+test('a deleted import line does not count, and a file importing itself is not imported by itself', () => {
+  const deleted = byPath(score([file('src/a.mjs', 5, ['-import { x } from "./b.mjs"']), file('src/b.mjs')]));
+  assert.ok(!signalsOf(deleted['src/b.mjs']).includes('imports'));
+  const self = byPath(score([file('src/a.mjs', 5, ['+import "./a.mjs"'])]));
+  assert.ok(!signalsOf(self['src/a.mjs']).includes('imports'));
+});
+
+test('removed lines count as changed lines', () => {
+  const removed = score([{ path: 'src/a.mjs', add: 0, del: 400, lines: [] }])[0];
+  assert.equal(removed.reasons.find((reason) => reason.signal === 'lines').points, 20);
+});
+
+test('only a test that is about the file counts as its companion; names match as whole words', () => {
+  const unrelated = byPath(score([file('src/billing.mjs'), file('test/shipping.test.mjs')]));
+  assert.ok(signalsOf(unrelated['src/billing.mjs']).includes('tests'));
+  const lookalike = byPath(score([file('src/auth.mjs'), file('test/oauth.test.mjs'), file('src/app.mjs'), file('test/app-config.test.mjs')]));
+  assert.ok(signalsOf(lookalike['src/auth.mjs']).includes('tests'), 'oauth.test is not auth.test');
+  assert.ok(!signalsOf(lookalike['src/app.mjs']).includes('tests'), 'app-config.test names app as a word');
+  assert.ok(!signalsOf(byPath(score([file('src/billing.mjs'), file('test/billing.spec.mjs')], { testRe: /\.spec\./ }))['src/billing.mjs']).includes('tests'));
+});
+
+test('a migration without a changed test is told apart from one with its test', () => {
+  const alone = score([file('db/migrations/001_users.sql')])[0];
+  assert.ok(signalsOf(alone).includes('tests'));
+  assert.ok(!signalsOf(score([file('db/migrations/001_users.sql'), file('test/001_users.test.mjs')])[0]).includes('tests'));
+});
+
+test('flagged is true only when the flag actually added points', () => {
+  const files = [file('src/a.mjs')];
+  const flags = new Map([['src/a.mjs', 'look']]);
+  assert.equal(scoreFiles({ files, flags, testRe: TEST_RE })[0].flagged, true);
+  assert.equal(scoreFiles({ files, flags, testRe: TEST_RE, weights: resolveWeights({ flag: 0 }) })[0].flagged, false);
+  assert.equal(score(files)[0].flagged, false);
+});
+
+test('import lookup applies to JavaScript, TypeScript and Python files only, whatever the case of the extension', () => {
+  const css = byPath(score([file('src/a.css', 3, ['+@import "./b.mjs"']), file('src/b.mjs')]));
+  assert.ok(!signalsOf(css['src/b.mjs']).includes('imports'));
+  const upper = byPath(score([file('app/util.py'), file('app/MAIN.PY', 3, ['+from .util import helper'])]));
+  assert.ok(signalsOf(upper['app/util.py']).includes('imports'));
+  const ts = byPath(score([file('src/lib.ts'), file('src/view.tsx', 3, ['+import { a } from "./lib"'])]));
+  assert.ok(signalsOf(ts['src/lib.ts']).includes('imports'));
+});
+
+test('Python relative imports find the modules named in the import, not only the module path', () => {
+  const scored = byPath(score([
+    file('p/util.py'), file('p/sub/x.py'), file('p/sub/y.py'), file('p/other.py'),
+    file('p/main.py', 3, ['+from . import util', '+from .sub import (x as ex,', '+from .sub import y']),
+  ]));
+  assert.ok(signalsOf(scored['p/util.py']).includes('imports'), 'from . import util');
+  assert.ok(signalsOf(scored['p/sub/x.py']).includes('imports'), 'from .sub import x as ex');
+  assert.ok(signalsOf(scored['p/sub/y.py']).includes('imports'), 'from .sub import y');
+  assert.ok(!signalsOf(scored['p/other.py']).includes('imports'));
+});
+
+test('author.mjs is not a security file, auth.mjs is', () => {
+  assert.equal(fileKind('src/author.mjs', TEST_RE), 'source');
+  assert.equal(fileKind('src/auth.mjs', TEST_RE), 'security');
+});
+
+test('a priority setting of the wrong type or with an unknown key stops with its name', () => {
+  for (const [priority, message] of [['x', /priority must be an object/], [null, /priority must be an object/], [{ weight: {} }, /priority\.weight is not a setting/]]) {
+    assert.throws(() => loadConfig(projectWith(priority)), message);
+  }
+});

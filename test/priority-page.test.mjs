@@ -119,3 +119,64 @@ test('a file with no changed lines (rename or mode change) is listed without a l
 });
 
 // The 200-file page time is measured by scripts/perf-spike.mjs (NFR-001); scoring alone is timed in priority.test.mjs.
+
+// ---- review round 1 ----
+import vm from 'node:vm';
+import { OPEN_HASH_JS } from '../src.mjs';
+
+test('a skipped file is listed with a link whose target exists inside the folded skip list', () => {
+  const pr = prOf([['src/a.mjs', 5], ['package-lock.json', 50]]);
+  const html = render({ skip: [{ match: 'package-lock.json', reason: 'generated' }] }, pr);
+  const anchor = readFirst(html).match(/href="#(f-[0-9a-f]{10})"[^>]*><code>package-lock\.json/)[1];
+  assert.match(html, new RegExp(`<details class="card skip">[\\s\\S]*<p id="${anchor}">`));
+});
+
+test('the "Priority" label is shown only when files really differ', () => {
+  assert.ok(readFirst(render({}, MIXED)).includes('class="tag"'));
+  assert.ok(!readFirst(render({}, prOf([['src/a.mjs', 4], ['src/b.mjs', 4]]))).includes('class="tag"'));
+});
+
+test('only a file whose flag counted is marked as flagged', () => {
+  const data = { decisions: [{ title: 'D', why: 'w', files: [{ match: 'src/b.mjs', what: 'x', flag: 'look' }] }] };
+  const pr = prOf([['src/a.mjs', 5], ['src/b.mjs', 5]]);
+  assert.match(readFirst(render(data, pr)), /<li class="flagged"><a [^>]*><code>src\/b\.mjs/);
+  setConfig({ priority: { weights: { flag: 0 } } });
+  assert.ok(!readFirst(render(data, pr)).includes('class="flagged"'));
+  setConfig({});
+});
+
+// the script that opens the block a link points to, run against a stand-in page
+function runOpenHash({ hash, elements }) {
+  const listeners = {}, clicks = [], timers = [];
+  const document = { getElementById: (id) => elements[id] || null, querySelectorAll: (selector) => (selector === 'a.goto' ? [{ addEventListener: (type, fn) => clicks.push(fn) }] : []) };
+  vm.runInNewContext(OPEN_HASH_JS, { location: { hash }, document, decodeURIComponent, addEventListener: (type, fn) => (listeners[type] = fn), setTimeout: (fn) => timers.push(fn) });
+  return { listeners, clicks, timers };
+}
+const block = (parent = null, tagName = 'DETAILS') => ({ tagName, open: false, parentElement: parent, scrolled: 0, scrollIntoView() { this.scrolled++; } });
+
+test('the link target is opened on load, on a hash change and after a click, also inside a folded list', () => {
+  const skip = block(), row = block(skip, 'P'), file = block(null);
+  const page = { hash: '#f-row', elements: { 'f-row': row, 'f-file': file } };
+  const run = runOpenHash(page);
+  assert.equal(skip.open, true, 'opened on load');
+  assert.equal(row.scrolled, 1);
+  page.hash = '#f-file';
+  const again = runOpenHash(page);
+  assert.equal(file.open, true);
+  file.open = false;
+  again.listeners.hashchange();
+  assert.equal(file.open, true, 'hashchange');
+  file.open = false;
+  again.clicks[0](); again.timers[0]();
+  assert.equal(file.open, true, 'click');
+  assert.ok(run.listeners.hashchange && run.clicks.length === 1);
+});
+
+test('a hash that points at nothing does nothing', () => {
+  assert.doesNotThrow(() => runOpenHash({ hash: '#nope', elements: {} }));
+  assert.doesNotThrow(() => runOpenHash({ hash: '', elements: {} }));
+});
+
+test('the page includes the script that opens the link target', () => {
+  assert.ok(render({}, MIXED).includes(OPEN_HASH_JS));
+});
