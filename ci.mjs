@@ -5,11 +5,13 @@ import { loadConfig } from './config.mjs';
 
 export const COMMENT_MARKER = '<!-- realizepr -->';
 
-export function buildCommentBody({ url, fileCount, checkPassed }) {
+// FR-022: the one comment carries the link to the static page and the command that opens this PR locally
+export function buildCommentBody({ url, fileCount, checkPassed, pr }) {
   const facts = [];
   if (fileCount !== undefined) facts.push(`${fileCount} files`);
   if (checkPassed !== undefined) facts.push(checkPassed ? 'check passed' : 'check failed');
-  return [COMMENT_MARKER, `**Review page:** ${url}`, ...(facts.length ? [facts.join(' · ')] : [])].join('\n');
+  const open = /^\d+$/.test(String(pr ?? '')) ? [`**Open it locally** (with chat, in your own project): \`realizepr open ${pr}\``] : [];
+  return [COMMENT_MARKER, `**Review page:** ${url}`, ...open, ...(facts.length ? [facts.join(' · ')] : [])].join('\n');
 }
 
 // runGh(args) runs the GitHub CLI and returns its stdout.

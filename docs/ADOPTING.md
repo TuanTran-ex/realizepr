@@ -83,7 +83,19 @@ The per-file drawer calls an external command. The default is the `claude` CLI, 
 "chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
 ```
 
-Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to a chat provider).
+Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to a chat provider). This switch wins over every personal choice: chat is hidden for everyone.
+
+The built-in provider is `claude`. To offer another one, add its CLI as `chat.custom` (`{ "command": "my-ai", "args": [] }`); the picker then lists both. Providers are always called through their CLI; realizepr never stores an API key.
+
+**Consent.** The first time a person asks the AI in a project, the page shows the full command that will run, the provider, the data sent (the content of the file and its diff) and how to turn chat off, and sends nothing until that person agrees. The choice is stored in `.realizepr/local.json`, per person, and is never committed (`realizepr init` adds it to `.realizepr/.gitignore` together with `cache/`, `site/` and `server.json`). If the command in the config changes later, the page asks again. A refusal sends nothing and can be reviewed again from the page.
+
+## Reviewing a PR on your machine
+
+- `realizepr open <pr>` fetches the PR's review file and diff through `gh` (the PR branch is not checked out; your working tree is untouched), builds the page with **your** project's config and plugins, serves it on `127.0.0.1`, prints the address and "Nhấn Ctrl+C để dừng", and opens your browser. Ctrl+C stops the server and removes what it fetched.
+- If a server of the same project is already running (`up` or another `open`), `open` hands it the page, prints its PID and address, and exits; it never stops a server it did not start.
+- `open` stops with a clear message when the PR has no review file (it says how to create one), `gh` is not logged in or has no access, the PR number is not in the repository, or you are outside a project that uses realizepr.
+- `realizepr up` starts the server in the background for agents and automation. It prints `started` or `already running` with the PID, `realizepr status` shows PID, port and project, `realizepr stop` stops exactly that server, and it stops itself after `server.idleMinutes` (default 30) without a request. The state is in `.realizepr/server.json`, which is not committed.
+- The server listens on `127.0.0.1` only and refuses requests with a host or origin outside the allowed list (`allowedOrigins`).
 
 ## 5. Current limits
 

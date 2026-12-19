@@ -85,7 +85,19 @@ Ngăn chat của từng file gọi một lệnh bên ngoài. Mặc định là C
 "chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
 ```
 
-Đặt `"enabled": false` để bỏ hẳn ngăn chat (không dùng AI, không gửi gì tới dịch vụ chat).
+Đặt `"enabled": false` để bỏ hẳn ngăn chat (không dùng AI, không gửi gì tới dịch vụ chat). Công tắc này thắng mọi lựa chọn cá nhân: chat bị ẩn với tất cả mọi người.
+
+Nhà cung cấp dựng sẵn là `claude`. Muốn thêm nhà cung cấp khác, khai báo CLI của nó trong `chat.custom` (`{ "command": "my-ai", "args": [] }`); bộ chọn sẽ liệt kê cả hai. Nhà cung cấp luôn được gọi qua CLI của họ; realizepr không lưu API key.
+
+**Xác nhận.** Lần đầu một người hỏi AI trong project, trang hiện lệnh đầy đủ sẽ chạy, nhà cung cấp, dữ liệu gửi đi (nội dung file và diff của nó) và cách tắt chat, và không gửi gì cho tới khi người đó đồng ý. Lựa chọn được lưu trong `.realizepr/local.json`, theo từng người, không commit (`realizepr init` thêm file này vào `.realizepr/.gitignore` cùng `cache/`, `site/` và `server.json`). Nếu lệnh trong config đổi sau đó, trang hỏi lại. Từ chối thì không gửi gì và có thể xem lại thông báo ngay trên trang.
+
+## Xem một PR trên máy của bạn
+
+- `realizepr open <pr>` lấy file review và diff của PR qua `gh` (không checkout nhánh PR, thư mục làm việc của bạn không đổi), dựng trang bằng config và plugin của project **của bạn**, chạy server ở `127.0.0.1`, in địa chỉ và dòng "Nhấn Ctrl+C để dừng", rồi mở trình duyệt. Ctrl+C tắt server và xoá những gì đã lấy về.
+- Nếu server của cùng project đang chạy (`up` hoặc một `open` khác), `open` đưa trang cho server đó, in PID và địa chỉ rồi thoát; nó không bao giờ tắt server mà nó không khởi động.
+- `open` dừng với thông báo rõ khi PR chưa có file review (kèm cách tạo), `gh` chưa đăng nhập hoặc không có quyền, số PR không thuộc repo, hoặc bạn đang ngoài project dùng realizepr.
+- `realizepr up` chạy server nền cho agent và tự động hoá. Nó in `started` hoặc `already running` kèm PID, `realizepr status` hiện PID, cổng và project, `realizepr stop` tắt đúng server đó, và nó tự tắt sau `server.idleMinutes` (mặc định 30) không có request. Trạng thái nằm ở `.realizepr/server.json`, không commit.
+- Server chỉ lắng nghe `127.0.0.1` và từ chối request có host hoặc origin ngoài danh sách cho phép (`allowedOrigins`).
 
 ## 5. Giới hạn hiện tại
 

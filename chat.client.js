@@ -42,23 +42,60 @@
   };
   const render = () => {
     const conversation = conversationOf(current);
-    intro.hidden = conversation.messages.length > 0;
+    intro.hidden = conversation.messages.length > 0 || (gate.state !== 'ready' && gate.state !== 'unknown');
     log.innerHTML = conversation.messages.map((message) => '<div class="msg ' + message.role + (message.error ? ' err' : '') + '">' + (message.role === 'user' ? esc(message.text) : markdown(message.text)) + '</div>').join('')
       + (conversation.pending ? '<div class="msg assistant"><span class="typing" aria-label="' + window.T('c.chat.typing') + '"><i></i><i></i><i></i></span></div>' : '');
     log.scrollTop = log.scrollHeight;
     send.disabled = conversation.pending; send.textContent = conversation.pending ? window.T('c.chat.sending') : window.T('c.chat.send');
+  };
+  // FR-012 / FR-013: nothing is sent before this person agreed; the notice shows the full command and the data sent
+  const consent = document.getElementById('dconsent'), footer = drawer.querySelector('footer');
+  const gate = { state: 'unknown' };
+  const showChat = (visible) => { intro.hidden = !visible || (current && conversationOf(current).messages.length > 0); log.hidden = !visible; footer.hidden = !visible; };
+  const renderGate = (notice) => {
+    gate.state = notice.state; consent.hidden = notice.state === 'ready';
+    if (notice.state === 'ready') { showChat(true); render(); return; }
+    showChat(false);
+    if (notice.state === 'declined') {
+      consent.innerHTML = '<h3>' + window.T('c.chat.declined.title') + '</h3><p>' + window.T('c.chat.declined.text') + '</p><button class="primary" id="dreview">' + window.T('c.chat.declined.again') + '</button>';
+      consent.querySelector('#dreview').onclick = () => renderGate({ ...notice, state: 'needs-consent' });
+      return;
+    }
+    const options = notice.providers.map((provider) => '<label class="prov"><input type="radio" name="dprov" value="' + provider.id + '"' + (provider.id === notice.selected ? ' checked' : '') + '> ' + window.T(provider.builtIn ? 'c.chat.consent.claude' : 'c.chat.consent.custom') + '</label>').join('');
+    const hint = notice.providers.some((provider) => !provider.builtIn) ? '' : '<p class="sub">' + window.T('c.chat.consent.customHint') + '</p>';
+    const commandOf = (id) => (notice.providers.find((provider) => provider.id === id) || notice.providers[0]).command.join(' ');
+    consent.innerHTML = '<h3>' + window.T('c.chat.consent.title') + '</h3>' + (notice.reason === 'command-changed' ? '<p class="warn">' + window.T('c.chat.consent.changed') + '</p>' : '')
+      + '<p>' + window.T('c.chat.consent.intro') + '</p><b>' + window.T('c.chat.consent.provider') + '</b><div>' + options + '</div>' + hint
+      + '<b>' + window.T('c.chat.consent.command') + '</b><pre><code id="dcmd"></code></pre><b>' + window.T('c.chat.consent.data') + '</b><p>' + window.T('c.chat.consent.dataList') + '</p>'
+      + '<p class="sub">' + window.T('c.chat.consent.off') + '</p><div class="dsend"><button id="ddecline">' + window.T('c.chat.consent.decline') + '</button><button class="primary" id="dagree">' + window.T('c.chat.consent.agree') + '</button></div>';
+    const show = () => { consent.querySelector('#dcmd').textContent = commandOf((consent.querySelector('input[name=dprov]:checked') || {}).value); };
+    consent.querySelectorAll('input[name=dprov]').forEach((radio) => { radio.onchange = show; }); show();
+    const decide = async (decision) => {
+      try {
+        const provider = (consent.querySelector('input[name=dprov]:checked') || {}).value;
+        const response = await fetch('/__chat/consent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision, provider }) });
+        const body = await response.json(); if (!response.ok) throw new Error(body.error || String(response.status));
+        renderGate(body); if (body.state === 'ready') input.focus();
+      } catch (error) { consent.insertAdjacentHTML('beforeend', '<p class="warn">' + esc(window.T('c.chat.consent.failed', { error: error.message })) + '</p>'); }
+    };
+    consent.querySelector('#dagree').onclick = () => decide('accepted'); consent.querySelector('#ddecline').onclick = () => decide('declined');
+  };
+  const checkGate = async () => {
+    try { const response = await fetch('/__chat'); renderGate(await response.json()); }
+    catch { gate.state = 'unknown'; consent.hidden = true; showChat(true); }
   };
   const open = (filePath) => {
     const previous = current; current = filePath;
     drawer.hidden = false; document.body.classList.add('drawer-open');
     fileLabel.textContent = filePath; render(); input.focus();
     if (previous) refreshButton(previous); refreshButton(filePath);
+    checkGate();
   };
   const close = () => { drawer.hidden = true; document.body.classList.remove('drawer-open'); if (current) refreshButton(current); };
 
   const ask = async (question) => {
     const filePath = current, conversation = conversationOf(filePath);
-    if (!question.trim() || conversation.pending) return;
+    if (!question.trim() || conversation.pending || (gate.state !== 'ready' && gate.state !== 'unknown')) return;
     const history = conversation.messages.filter((message) => !message.error).slice(-8);
     conversation.messages.push({ role: 'user', text: question }); conversation.pending = true; input.value = ''; render();
     try {

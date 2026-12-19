@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlugins } from '../plugins.mjs';
+import { OpenError, resolveRepo, fetchReviewFile, openBrowser } from '../open.mjs';
+import { runningServer, readState, isAlive } from '../server-state.mjs';
+import { ensureLocalIgnored } from '../chat.mjs';
 import { isAllowedOrigin, isAllowedHost } from '../server-guard.mjs';
 import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing, PUBLIC_PUBLISHERS, detectVisibility, publisherBlockReason } from '../ci.mjs';
 import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
@@ -31,8 +34,11 @@ Usage: realizepr <command> [args]
   ci-missing                        remind, without failing, that a PR has no review page (used by CI)
   agent-hook                        answer the agent hook after a PR is opened (reads stdin)
   guide                             print how to write the data file
+  open <pr>                         fetch the PR's review page through gh and open it here (Ctrl+C stops it)
   serve [port]                      build, watch the data folder, serve the pages with live reload
-  up [port]                         start serve in the background if it is not running
+  up [port]                         start serve in the background if it is not running (stops itself when idle)
+  status                            show the running server of this project: PID, port, since when
+  stop                              stop the background server of this project
   help                              show this text
 
 Config: ${CONFIG_NAME} (searched from the current directory upwards). Docs: docs/ADOPTING.md, AUTHORING.md.`;
@@ -53,11 +59,11 @@ if (process.argv[2] === 'agent-hook') {
   process.exit(0);
 }
 
-const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData } = await import('../src.mjs');
+const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData, listDataFiles, dataPathOf } = await import('../src.mjs');
 
 const ok = (text) => console.log(text);
 const fail = (text, code = 1) => { console.error(text); process.exit(code); };
-const findData = (repo, pr) => fs.existsSync(DATA) ? fs.readdirSync(DATA).filter((name) => name.endsWith('.json')).find((name) => { try { const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return data.repo === repo && String(data.pr) === String(pr); } catch { return false; } }) : null;
+const findData = (repo, pr) => listDataFiles().find((name) => { try { const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8')); return data.repo === repo && String(data.pr) === String(pr); } catch { return false; } }) ?? null;
 
 function which(command, args = ['--version']) { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } }
 
@@ -119,12 +125,12 @@ function init(options) {
     if (blocked) fail(blocked, 2);
   }
   // an existing config, under either name, is kept: a new file must not shadow the legacy one
-  if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) return addExtras(options);
+  if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) { if (fs.existsSync(path.join(process.cwd(), '.realizepr'))) ensureLocalIgnored({ projectRoot: process.cwd() }); return addExtras(options); }
   if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);
   const settings = { language, defaultRepo: null, dataDir: '.realizepr/data', outDir: '.realizepr/site', cacheDir: '.realizepr/cache', port: 4173, chat: { enabled: true, command: 'claude', model: 'haiku' } };
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
   fs.mkdirSync(path.join(process.cwd(), '.realizepr', 'data'), { recursive: true });
-  fs.writeFileSync(path.join(process.cwd(), '.realizepr', '.gitignore'), 'site/\ncache/\n');
+  ensureLocalIgnored({ projectRoot: process.cwd() });
   fs.copyFileSync(path.join(TOOL_ROOT, 'examples', 'example-pr.json'), path.join(process.cwd(), '.realizepr', 'example-pr.json'));
   ok(`Created ${CONFIG_NAME} and .realizepr/ (data/, example-pr.json, .gitignore).`);
   ok(`Language: ${language}${language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`)) ? ` (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it)` : ''}.`);
@@ -143,9 +149,14 @@ else if (cmd === 'doctor') doctor();
 else if (cmd === 'guide') ok(`${fs.readFileSync(path.join(TOOL_ROOT, 'AUTHORING.md'), 'utf8')}\nExample data file: ${path.join(TOOL_ROOT, 'examples', 'example-pr.json')}`);
 else if (cmd === 'up') {
   const port = Number(args[0] || config.port);
-  const open = await new Promise((resolve) => { const socket = net.connect(port, '127.0.0.1'); socket.on('connect', () => { socket.destroy(); resolve(true); }); socket.on('error', () => resolve(false)); });
-  if (!open) { spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port)], { detached: true, stdio: 'ignore', cwd: config.projectRoot }).unref(); }
-  ok(`${open ? 'already running' : 'started (the first build takes ~10s)'}: http://127.0.0.1:${port}/`);
+  const existing = await runningServer(config);
+  if (existing) ok(`already running (PID ${existing.pid}, port ${existing.port}): http://127.0.0.1:${existing.port}/`);
+  else {
+    const idle = config.server.idleMinutes;
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port), '--idle', String(idle)], { detached: true, stdio: 'ignore', cwd: config.projectRoot });
+    child.unref();
+    ok(`started (PID ${child.pid}, port ${port}; the first build takes ~10s; it stops after ${idle} min without activity): http://127.0.0.1:${port}/`);
+  }
 } else if (cmd === 'check') {
   const [repo, pr] = args; if (!repo || !pr) fail('usage: realizepr check <owner/repo> <pr>');
   const file = findData(repo, pr);
@@ -171,7 +182,7 @@ else if (cmd === 'ci-comment') {
   const repo = flagValue('--repo') || process.env.GITHUB_REPOSITORY;
   const pr = flagValue('--pr') || event.pull_request?.number;
   if (!repo || !pr) fail(usage, 2);
-  const body = buildCommentBody({ url, fileCount: flagValue('--files'), checkPassed: !args.includes('--check-failed') });
+  const body = buildCommentBody({ url, fileCount: flagValue('--files'), checkPassed: !args.includes('--check-failed'), pr });
   ok(`comment ${upsertComment({ repo, pr, body, runGh })}`);
 }
 else if (cmd === 'export') {
@@ -184,52 +195,59 @@ else if (cmd === 'export') {
   fs.writeFileSync(outFile, html);
   ok(outFile);
 }
+else if (cmd === 'status') {
+  const running = await runningServer(config);
+  if (!running) { const stale = readState(config); fail(stale && !isAlive(stale.pid) ? 'not running (the state file names a process that is gone)' : 'not running', 1); }
+  ok(`running: PID ${running.pid}, port ${running.port}, project ${running.project_root}, since ${running.started_at}, last activity ${running.last_activity_at}\nhttp://127.0.0.1:${running.port}/`);
+} else if (cmd === 'stop') {
+  const running = await runningServer(config);
+  if (!running) fail('no server of this project is running', 1);
+  process.kill(running.pid, 'SIGTERM');
+  for (let waited = 0; waited < 50 && isAlive(running.pid); waited++) await new Promise((resolve) => setTimeout(resolve, 100));
+  ok(isAlive(running.pid) ? `sent SIGTERM to PID ${running.pid}; it has not exited yet` : `stopped PID ${running.pid} (port ${running.port})`);
+} else if (cmd === 'open') {
+  const { startServer } = await import('../server.mjs');
+  const { checkPrNumber, checkReviewFile } = await import('../schema.mjs');
+  const { OPENED } = await import('../src.mjs');
+  try {
+    if (!config.configFile) throw new OpenError(`not inside a project that uses realizepr (no ${CONFIG_NAME} found from ${process.cwd()} upwards). Run "realizepr init" in the project first.`, 2);
+    if (!args[0]) throw new OpenError('usage: realizepr open <pr>', 2);
+    try { checkPrNumber(args[0], 'open'); } catch (error) { throw new OpenError(error.message, 2); }
+    const repo = resolveRepo(config);
+    const found = fetchReviewFile({ config, repo, number: args[0] });
+    try { checkReviewFile(found.data, found.name); } catch (error) { throw new OpenError(`the review file of PR #${args[0]} is not valid: ${error.message}`); }
+    fs.mkdirSync(OPENED, { recursive: true });
+    const file = path.join(OPENED, found.name);
+    const page = `${found.name.replace(/\.json$/, '')}.html`;
+    const existing = await runningServer(config);
+    const hadFile = fs.existsSync(file);
+    fs.writeFileSync(file, JSON.stringify(found.data, null, 2));
+    const waitForPage = async (port) => { for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/${page}`)).status === 200) return true; } catch { /* not yet */ } await new Promise((resolve) => setTimeout(resolve, 100)); } return false; };
+    if (existing) {
+      // a server that is not ours stays as it is: we only hand it the page and leave (FR-026)
+      if (!(await waitForPage(existing.port))) fail(`the running server (PID ${existing.pid}) did not build the page of PR #${args[0]}`);
+      const url = `http://127.0.0.1:${existing.port}/${page}`;
+      ok(`using the existing server (PID ${existing.pid}, port ${existing.port}): ${url}`);
+      openBrowser(url);
+    } else {
+      const handle = await startServer({ port: config.port, autoPort: true, log: () => {}, onStop: () => { if (!hadFile) fs.rmSync(file, { force: true }); } });
+      const url = `http://127.0.0.1:${handle.port}/${page}`;
+      ok(url);
+      ok('Nhấn Ctrl+C để dừng');
+      openBrowser(url);
+      const quit = () => { handle.stop('signal'); process.exit(0); };
+      process.once('SIGINT', quit); process.once('SIGTERM', quit);
+      await new Promise(() => {});
+    }
+  } catch (error) { fail(error instanceof OpenError ? error.message : error.message.split('\n')[0], error.exitCode ?? 1); }
+}
 else if (cmd === 'serve') {
-  const port = Number(args[0] || config.port);
-  const clients = new Set();
-  const rebuild = () => { try { buildAll(); clients.forEach((res) => res.write('data: r\n\n')); console.log('rebuilt', new Date().toLocaleTimeString()); } catch (error) { console.error(error.message); } };
-  rebuild();
-  let timer; fs.watch(DATA, () => { clearTimeout(timer); timer = setTimeout(rebuild, 300); });
-  const knownPr = (repo, pr) => lookupData(repo, pr) !== null;
-  const plain = (res, code, text) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(text); };
-  const handle = (req, res) => {
-    if (req.method === 'POST' && req.url === '/__ask') {
-      const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
-      const origin = req.headers.origin;
-      if (!isAllowedOrigin(origin, port, config.allowedOrigins)) return json(403, { error: 'invalid origin' });
-      let raw = '';
-      req.on('data', (chunk) => { raw += chunk; if (raw.length > 200000) req.destroy(); });
-      req.on('end', async () => {
-        try {
-          const { repo, pr, path: filePath, question, history } = JSON.parse(raw);
-          if (!knownPr(repo, pr)) return json(403, { error: 'PR is not in the data directory' });
-          if (typeof question !== 'string' || !question.trim() || question.length > 4000) return json(400, { error: 'invalid question' });
-          json(200, { answer: await askAbout({ repo, pr, filePath, question, history: Array.isArray(history) ? history : [] }) });
-        } catch (error) { json(500, { error: error.message }); }
-      });
-      return;
-    }
-    if (req.url === '/__reload') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); clients.add(res); req.on('close', () => clients.delete(res)); return; }
-    if (req.url.startsWith('/__file')) {
-      const query = new URL(req.url, 'http://x').searchParams;
-      const repo = query.get('repo'), pr = query.get('pr'), filePath = query.get('path');
-      if (!knownPr(repo, pr)) return plain(res, 403, 'PR is not in the data directory');
-      let view;
-      try { view = fileView(repo, pr, filePath); }
-      catch (error) { return plain(res, 500, error.message); }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(view);
-    }
-    let name;
-    try { name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html'; }
-    catch { return plain(res, 400, 'bad request'); }
-    const file = path.join(SITE, path.basename(name));
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return plain(res, 404, 'not found');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(file));
-  };
-  http.createServer((req, res) => {
-    if (!isAllowedHost(req.headers.host, port, config.allowedOrigins)) return plain(res, 403, 'this host is not allowed; to open the pages through a proxy, add its origin to "allowedOrigins"');
-    // one bad request must not stop the server
-    try { handle(req, res); }
-    catch (error) { console.error(error.message); if (!res.headersSent) plain(res, 500, 'internal error'); else res.end(); }
-  }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}  (watching ${path.relative(config.projectRoot, DATA) || '.'}/*.json)`));
+  const { startServer } = await import('../server.mjs');
+  const idle = args.includes('--idle') ? Number(flagValue('--idle')) : 0;
+  const portArg = args.find((arg) => /^\d+$/.test(arg));
+  const existing = await runningServer(config);
+  if (existing) fail(`a server of this project is already running (PID ${existing.pid}, port ${existing.port}); stop it with: realizepr stop`);
+  const handle = await startServer({ port: Number(portArg || config.port), idleMinutes: idle, onStop: () => process.exit(0) });
+  const quit = () => handle.stop('signal');
+  process.once('SIGINT', quit); process.once('SIGTERM', quit);
 } else fail(`unknown command: ${cmd}\n\n${USAGE}`);
