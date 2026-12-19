@@ -32,7 +32,7 @@ test('init --ci installs the artifact workflow by default', () => {
   const { result, workflow } = initWorkflow();
   assert.equal(result.status, 0, result.stderr);
   assertSafeCommonParts(workflow);
-  assert.ok(workflow.includes('actions/upload-artifact@v4'));
+  assert.ok(workflow.includes('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02'));
   assert.ok(workflow.includes('contents: read'));
   assert.ok(workflow.includes('pull-requests: write'));
   assert.ok(!workflow.includes('secrets.'));
