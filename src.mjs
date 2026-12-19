@@ -465,7 +465,7 @@ function renderReadFirst(scored) {
   if (!scored.length) return '';
   const alike = scored.length > 1 && allScoresEqual(scored);
   const reasonText = (reason) => t(reason.key, reason.vars);
-  const items = scored.map((entry) => `<li${entry.flagged ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
+  const items = scored.map((entry) => `<li${entry.flagged && !alike ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
   return `<section class="card readfirst" id="readfirst"><header>${alike ? '' : `<span class="tag">${t('prio.tag')}</span>`}<h2>${t('prio.title')}</h2></header>
     <p class="sub">${alike ? t('prio.same') : t('prio.sub')}</p><${alike ? 'ul' : 'ol'} class="prio">${items}</${alike ? 'ul' : 'ol'}></section>`;
 }

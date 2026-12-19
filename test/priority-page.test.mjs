@@ -180,3 +180,9 @@ test('a hash that points at nothing does nothing', () => {
 test('the page includes the script that opens the link target', () => {
   assert.ok(render({}, MIXED).includes(OPEN_HASH_JS));
 });
+
+test('when all files score alike no file is highlighted as flagged either', () => {
+  const data = { decisions: [{ title: 'D', why: 'w', files: [{ match: 'src/*.mjs', what: 'x', flag: 'look' }] }] }; // every file flagged: equal scores
+  const alikeSection = readFirst(render(data, prOf([['src/a.mjs', 4], ['src/b.mjs', 4]])));
+  assert.ok(!alikeSection.includes('class="flagged"'));
+});

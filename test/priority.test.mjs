@@ -257,3 +257,21 @@ test('a priority setting of the wrong type or with an unknown key stops with its
     assert.throws(() => loadConfig(projectWith(priority)), message);
   }
 });
+
+// ---- review round 2 ----
+
+test('Python relative imports at the repository root resolve, with and without a package name', () => {
+  const scored = byPath(score([file('util.py'), file('pkg/__init__.py'), file('main.py', 3, ['+from . import util', '+from pkg import x']), file('app.py', 3, ['+from .util import helper'])]));
+  assert.ok(signalsOf(scored['util.py']).includes('imports'));
+  assert.equal(scored['util.py'].reasons.find((reason) => reason.signal === 'imports').vars.n, 2, 'main.py and app.py');
+});
+
+test('authorize and authorization are security files, author and authors are not', () => {
+  for (const name of ['src/authorize.mjs', 'src/authorization.mjs', 'src/auth/index.mjs', 'src/authenticate.mjs']) assert.equal(fileKind(name, TEST_RE), 'security', name);
+  for (const name of ['src/author.mjs', 'src/authors.mjs']) assert.equal(fileKind(name, TEST_RE), 'source', name);
+});
+
+test('a root package __init__.py is imported by `from . import x` in a root module', () => {
+  const scored = byPath(score([file('__init__.py'), file('main.py', 3, ['+from . import util'])]));
+  assert.ok(signalsOf(scored['__init__.py']).includes('imports'));
+});

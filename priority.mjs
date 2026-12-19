@@ -19,7 +19,7 @@ const CODE_EXT = /\.(m?[jt]sx?|cjs|py|rb|go|rs|java|kt|swift|php|cs|c|cc|cpp|h|h
 const KINDS = [
   ['generated', /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|npm-shrinkwrap\.json|composer\.lock|Gemfile\.lock|poetry\.lock|Cargo\.lock)$|\.min\.(js|css)$|(^|\/)(dist|build|vendor|node_modules)\//i],
   ['docs', /\.(md|mdx|rst|txt)$|(^|\/)docs?\//i],
-  ['security', /(^|[\/._-])(auth(?!or)\w*|login|logout|session|token|crypto\w*|permission\w*|password\w*|credential\w*|secret\w*|acl|oauth\w*)([\/._-]|$)|(^|\/)\.env/i],
+  ['security', /(^|[\/._-])(auth(?!or(?![iz]))\w*|login|logout|session|token|crypto\w*|permission\w*|password\w*|credential\w*|secret\w*|acl|oauth\w*)([\/._-]|$)|(^|\/)\.env/i],
   ['migration', /(^|\/)(migrations?|db\/migrate)\/|\.sql$|(^|[\/._-])schema\.(prisma|rb)$/i],
   ['config', /(^|\/)\.github\/|(^|\/)(Dockerfile|Makefile)$|\.ya?ml$|\.toml$|\.ini$|(^|[\/._-])config([\/._-]|$)|(^|\/)(package\.json|tsconfig[^/]*\.json)$/i],
 ];
@@ -70,9 +70,10 @@ function importedPaths(file, known) {
       if (match) {
         const up = path.posix.join(dir, ...Array(Math.max(match[1].length - 1, 0)).fill('..'));
         const base = path.posix.normalize(path.posix.join(up, match[2].replaceAll('.', '/')));
-        if (match[2]) add([`${base}.py`, `${base}/__init__.py`]); else add([`${base}/__init__.py`]);
+        const inBase = (name) => path.posix.join(base, name); // join folds a base of '.' away, so a root file is `util.py`, not `./util.py`
+        if (match[2]) add([`${base}.py`, inBase('__init__.py')]); else add([inBase('__init__.py')]);
         // `from . import util` and `from .pkg import a, b` name modules of the package
-        for (const name of match[3].replace(/[()]/g, '').split(',').map((part) => part.trim().split(/\s+as\s+/)[0]).filter((part) => /^\w+$/.test(part))) add([`${base}/${name}.py`, `${base}/${name}/__init__.py`]);
+        for (const name of match[3].replace(/[()]/g, '').split(',').map((part) => part.trim().split(/\s+as\s+/)[0]).filter((part) => /^\w+$/.test(part))) add([inBase(`${name}.py`), inBase(`${name}/__init__.py`)]);
       }
     }
   }
