@@ -155,5 +155,17 @@
   "c.chat.disabled.title": "Chat đã tắt",
   "c.chat.disabled.text": "Project này đã tắt chat bằng \"chat.enabled\": false trong realizepr.config.json.",
   "c.chat.stateError.title": "Chat chưa dùng được",
-  "c.chat.stateError.text": "Trang không đọc được trạng thái chat nên chat vẫn đóng và không gửi gì. Kiểm tra realizepr serve hoặc open còn chạy không, rồi mở lại ngăn này."
+  "c.chat.stateError.text": "Trang không đọc được trạng thái chat nên chat vẫn đóng và không gửi gì. Kiểm tra realizepr serve hoặc open còn chạy không, rồi mở lại ngăn này.",
+  "prio.title": "Đọc trước",
+  "prio.tag": "Ưu tiên",
+  "prio.sub": "File theo điểm, cao nhất lên đầu. Mỗi lý do nêu các tín hiệu đã nâng điểm.",
+  "prio.same": "Các file này có điểm như nhau nên được liệt kê theo đường dẫn.",
+  "prio.r.path.security": "file liên quan bảo mật",
+  "prio.r.path.migration": "migration",
+  "prio.r.path.config": "file cấu hình hoặc CI",
+  "prio.r.path.source": "file mã nguồn",
+  "prio.r.lines": "đổi {n} dòng",
+  "prio.r.noTest": "không có test đi kèm được đổi",
+  "prio.r.imports": "được {n} file đã đổi import",
+  "prio.r.flag": "cờ tác giả: {text}"
 }

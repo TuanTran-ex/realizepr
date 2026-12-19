@@ -84,6 +84,7 @@ Run realizepr only in repositories you trust: the config of a repository chooses
 ## More
 
 - [AUTHORING.md](AUTHORING.md): how to write a data file (for people and agents).
+- [docs/PRIORITY.md](docs/PRIORITY.md): how files are scored for the "Read first" list and how to tune the weights.
 - [docs/ADOPTING.md](docs/ADOPTING.md): adopting realizepr in other projects, current limits, roadmap.
 - Vietnamese docs: [docs/vi/](docs/vi/).
 

@@ -37,9 +37,11 @@ guide.checks[]                câu hỏi để người review kiểm tra
 guide.outOfScope[]            PR không làm gì / chưa kiểm chứng gì
 decisions[]                   3-5 quyết định (nhóm thay đổi theo ý nghĩa, không theo thư mục)
   title, why, before, after, ask
-  files[]                     glob hoặc {match, what, look}
+  files[]                     glob hoặc {match, what, look, flag}
                               what = file này là gì + PR đổi gì (BẮT BUỘC với file code)
                               look = cần chú ý gì khi đọc (tuỳ chọn)
+                              flag = vì sao file này cần xem kỹ (tuỳ chọn); đẩy file lên cao trong
+                                     danh sách "Đọc trước", xem docs/PRIORITY.md
 relations[]                   tuỳ chọn: [fromPath, toPath, "label"] cho quan hệ mà import không thể hiện
 skip[]                        {match, reason} file không cần đọc (sổ ghi của agent, lockfile...)
 notes{path: text}             cách khác để ghi `what` cho từng file

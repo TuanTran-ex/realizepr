@@ -38,9 +38,11 @@ guide.checks[]                questions for the reviewer
 guide.outOfScope[]            what the PR does not do / is not verified
 decisions[]                   3-5 decisions (group changes by meaning, not by folder)
   title, why, before, after, ask
-  files[]                     glob or {match, what, look}
+  files[]                     glob or {match, what, look, flag}
                               what = what the file is + what the PR changed (REQUIRED for code files)
                               look = what to watch while reading (optional)
+                              flag = why this file needs a close look (optional); raises it in
+                                     the "Read first" list, see docs/PRIORITY.md
 relations[]                   optional: [fromPath, toPath, "label"] for relations imports cannot show
 skip[]                        {match, reason} files not worth reading (agent ledgers, lockfiles...)
 notes{path: text}             alternative to `what` per file

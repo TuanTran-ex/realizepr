@@ -16,6 +16,7 @@ RealizePR follows [Semantic Versioning 2.0.0](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Reading order: the review page opens with a "Read first" list of every file, highest score first, each with a short reason. Scores come from fixed rules (changed lines, file kind and path, missing companion test, how many changed files import it) and the optional author `flag` on a file of a decision. `priority.weights` in `realizepr.config.json` tunes or turns off each signal. See `docs/PRIORITY.md`.
 - `realizepr open <pr>`: shows a PR's review page locally, fetched through `gh` without checking out the branch; reuses a running server of the same project; clear errors for a missing review file, `gh` login, unknown PR and a folder outside a project.
 - `realizepr status` and `realizepr stop` for the background server; `up` now reports "started" or "already running" with the PID, keeps its state in `.realizepr/server.json` and stops itself after `server.idleMinutes` (default 30).
 - Chat asks for confirmation before the first question of each person (full command, provider, data sent), stores the choice in `.realizepr/local.json` (git-ignored), asks again when the chat command changes, and `chat.enabled=false` still wins. A provider picker offers `claude` and a custom command (`chat.custom`).

@@ -155,5 +155,17 @@
   "c.chat.disabled.title": "Chat is turned off",
   "c.chat.disabled.text": "This project turned chat off with \"chat.enabled\": false in realizepr.config.json.",
   "c.chat.stateError.title": "Chat is not available",
-  "c.chat.stateError.text": "The page could not read the chat state, so chat stays closed and nothing is sent. Check that realizepr serve or open is still running, then reopen this drawer."
+  "c.chat.stateError.text": "The page could not read the chat state, so chat stays closed and nothing is sent. Check that realizepr serve or open is still running, then reopen this drawer.",
+  "prio.title": "Read first",
+  "prio.tag": "Priority",
+  "prio.sub": "Files by score, highest first. Each reason names the signals that raised the score.",
+  "prio.same": "These files score alike, so they are listed by path.",
+  "prio.r.path.security": "security-related file",
+  "prio.r.path.migration": "migration",
+  "prio.r.path.config": "config or CI file",
+  "prio.r.path.source": "source file",
+  "prio.r.lines": "{n} lines changed",
+  "prio.r.noTest": "no test changed with it",
+  "prio.r.imports": "imported by {n} changed files",
+  "prio.r.flag": "author flag: {text}"
 }

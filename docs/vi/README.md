@@ -84,6 +84,7 @@ Chỉ chạy realizepr trong repository bạn tin cậy: cấu hình của repos
 ## Xem thêm
 
 - [AUTHORING.md](AUTHORING.md): cách viết file dữ liệu (cho người và agent).
+- [PRIORITY.md](PRIORITY.md): file được chấm điểm thế nào cho danh sách "Đọc trước" và cách chỉnh trọng số.
 - [ADOPTING.md](ADOPTING.md): áp dụng realizepr cho dự án khác, giới hạn hiện tại, lộ trình.
 - [CI.md](CI.md): chia sẻ trang review với team qua CI.
 - Bản tiếng Anh: [README.md](../../README.md).

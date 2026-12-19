@@ -10,6 +10,8 @@ import { SCHEMA_VERSION, checkReviewFile, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
 import { chatGate, fullCommand, consentNotice } from './chat.mjs';
+import { scoreFiles, rankFiles, allScoresEqual, collectFlags } from './priority.mjs';
+import { createHash } from 'node:crypto';
 
 // Active config + strings. Re-run init() to switch project (the CLI calls it once at start).
 export let config, ROOT, DATA, OPENED, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
@@ -338,6 +340,8 @@ function fullViewBox(file) {
   return `<div class="fullview" data-loaded="1">${inner}</div>`;
 }
 
+const fileAnchor = (filePath) => `f-${createHash('sha1').update(filePath).digest('hex').slice(0, 10)}`;
+
 function renderFile(file, info, storageKey) {
   const spec = isTest(file.path);
   const slash = file.path.lastIndexOf('/');
@@ -345,7 +349,7 @@ function renderFile(file, info, storageKey) {
   const what = spec ? '' : info?.what ? `<span class="what">${esc(info.what)}</span>` : `<span class="what warn">${t('file.noWhat')}</span>`;
   const look = !spec && info?.look ? `<p class="look"><b>${t('file.look')}</b> ${esc(info.look)}</p>` : '';
   const tools = `<div class="ftools">${spec ? `<button class="specbtn">${t('btn.fullDiff')}</button>` : ''}<button class="fvbtn" data-path="${esc(file.path)}">${t('btn.fullFile')}</button>${chatEnabled() ? `<button class="askbtn" data-path="${esc(file.path)}">${t('btn.ask')}</button>` : ''}</div>`;
-  return `<details class="file" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
+  return `<details class="file" id="${fileAnchor(file.path)}" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
   <summary><label class="tick" onclick="event.stopPropagation()"><input type="checkbox" data-k="${esc(storageKey + ':' + file.path)}" aria-label="${t('file.read')}"></label>
     <span class="fmain"><span class="path"><span class="dir">${esc(dir)}</span><b>${esc(name)}</b></span>${what}</span>
     <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b>${spec ? ` <i>${t('file.tagTest')}</i>` : ''}</span></summary>
@@ -457,6 +461,15 @@ export function staleness({ headCommittedAt, reviewCommittedAt, unmentioned }) {
   return { stale: newerCommit || unmentioned.length > 0, newerCommit, unmentioned };
 }
 
+function renderReadFirst(scored) {
+  if (!scored.length) return '';
+  const alike = scored.length > 1 && allScoresEqual(scored);
+  const reasonText = (reason) => t(reason.key, reason.vars);
+  const items = scored.map((entry) => `<li${entry.flagged ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
+  return `<section class="card readfirst" id="readfirst"><header><span class="tag">${t('prio.tag')}</span><h2>${t('prio.title')}</h2></header>
+    <p class="sub">${alike ? t('prio.same') : t('prio.sub')}</p><${alike ? 'ul' : 'ol'} class="prio">${items}</${alike ? 'ul' : 'ol'}></section>`;
+}
+
 export function renderReview(data, pr, options = {}) {
   staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
   try { return renderReviewPage(data, pr, options); } finally { staticRender = null; }
@@ -504,6 +517,11 @@ function renderReviewPage(data, pr, options = {}) {
   const skipHtml = skipFiles.length ? `<details class="card skip"><summary><h2 style="display:inline">${t('skip.title', { n: skipFiles.length })}</h2></summary>
     ${skipFiles.map((file) => `<p><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
 
+  // FR-006..FR-008: every file scored by rule, listed highest first with the reason for each
+  const flags = collectFlags(data.decisions, pr.files.map((file) => file.path), (filePath, pattern) => matches(filePath, [pattern]));
+  const scored = rankFiles(scoreFiles({ files: pr.files, weights: config.priority.weights, flags, testRe: TEST_RE }));
+  const readFirstHtml = renderReadFirst(scored);
+
   const total = (data.decisions || []).length;
   const graphFiles = pr.files.filter((file) => !isTest(file.path) && !skipFiles.includes(file));
   const graph = buildGraph({ t, files: graphFiles, decisionOf, titles: (data.decisions || []).map((d) => d.title),
@@ -538,7 +556,7 @@ function renderReviewPage(data, pr, options = {}) {
     <div class="seg"><button id="mode" aria-pressed="false" title="${t('bar.splitTitle')}">${t('bar.split')}</button><button id="wrap" aria-pressed="false" title="${t('bar.wrapTitle')}">${t('bar.wrap')}</button></div>
     <div class="seg"><button id="expand" title="${t('bar.expandTitle')}">${t('bar.expand')}</button><button id="fold">${t('bar.fold')}</button></div>
     ${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('bar.prLink', { pr: esc(data.pr) })}</a>` : ''}<button class="primary" id="copy">${t('bar.copy')}</button></div></div>
-  ${decisionsHtml}${restHtml}${skipHtml}
+  ${readFirstHtml}${decisionsHtml}${restHtml}${skipHtml}
   </div>
   <div id="tab-graph" hidden>${graph.html}</div>
 </div>
@@ -639,6 +657,7 @@ document.querySelectorAll('.fullview[data-loaded]').forEach(box=>box.querySelect
 document.querySelectorAll('.fvbtn').forEach(btn=>btn.onclick=async()=>{const d=btn.closest('details'),box=d.querySelector('.fullview');if(d.classList.contains('showfull')){d.classList.remove('showfull');btn.textContent=T('c.fullFile');return}
 if(!box.dataset.loaded){btn.textContent=T('c.loading');try{const ck=R.repo+'@'+R.sha+':'+btn.dataset.path;let html=await idbGet(ck);if(html==null){const r=await fetch('/__file?repo='+encodeURIComponent(R.repo)+'&pr='+R.pr+'&path='+encodeURIComponent(btn.dataset.path));if(!r.ok)throw new Error(await r.text());html=await r.text();idbSet(ck,html)}box.innerHTML=html;box.dataset.loaded=1;box.querySelectorAll('tr.foldrow').forEach(tr=>tr.onclick=()=>{box.querySelectorAll('tr.h[data-g="'+tr.dataset.g+'"]').forEach(x=>x.classList.remove('h'));tr.remove()})}catch(e){btn.textContent=T('c.fullFile');alert(T('c.loadFail',{error:e.message}));return}}
 d.classList.add('showfull');btn.textContent=T('c.fullDiffFile')});
+const openHash=()=>{const e=location.hash&&document.getElementById(location.hash.slice(1));if(e&&e.tagName==='DETAILS'){e.open=true;e.scrollIntoView()}};addEventListener('hashchange',openHash);document.querySelectorAll('a.goto').forEach(a=>a.onclick=()=>setTimeout(openHash,0));
 document.getElementById('copy').onclick=async()=>{const out=[T('c.report.title',{repo:R.repo,pr:R.pr})];vs.forEach((v,i)=>{const st=g(v.dataset.k)||{};out.push((i+1)+'. '+R.titles[i]+': '+(st.v==='ok'?T('c.report.ok'):st.v==='ask'?T('c.report.fix'):T('c.report.unseen'))+(st.n?' — '+st.n:''))});const t=out.join('\\n');try{await navigator.clipboard.writeText(t);document.getElementById('copy').textContent=T('c.copied')}catch{prompt(T('c.copyPrompt'),t)}}})()`;
 
 const INDEX_JS = `document.querySelectorAll('[data-prog]').forEach(e=>{try{const n=JSON.parse(localStorage.getItem('rh:'+e.dataset.prog+':done'))||0;e.textContent=n+'/'+e.dataset.total}catch{}})`;
