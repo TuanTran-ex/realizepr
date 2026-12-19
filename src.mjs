@@ -6,7 +6,7 @@ import path from 'node:path';
 import { buildGraph } from './graph.mjs';
 import { loadConfig, CONFIG_NAME } from './config.mjs';
 import { loadStrings, makeT, clientStrings } from './i18n.mjs';
-import { SCHEMA_VERSION, checkSchema, checkPrNumber } from './schema.mjs';
+import { SCHEMA_VERSION, checkReviewFile, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
 
@@ -526,7 +526,7 @@ function page(title, body, { liveReload = true } = {}) {
 export function buildOne(name) {
   fs.mkdirSync(SITE, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true });
   const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
-  checkSchema(data, name);
+  checkReviewFile(data, name);
   const outFile = path.join(SITE, name.replace(/\.json$/, '.html'));
   fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr)));
   return outFile;
@@ -539,7 +539,7 @@ export function buildAll({ static: staticMode = false } = {}) {
     const out = `${name.replace(/\.json$/, '')}.html`;
     try {
       const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
-      checkSchema(data, name);
+      checkReviewFile(data, name);
       const pr = fetchPr(data.repo, data.pr);
       fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode }));
       entries.push({ href: out, title: pr.meta.title, repo: data.repo, pr: data.pr, files: pr.files.length, add: pr.meta.additions, del: pr.meta.deletions, state: pr.meta.state, key: `${data.repo}#${data.pr}`, total: (data.decisions || []).length });
@@ -554,7 +554,7 @@ export function buildAll({ static: staticMode = false } = {}) {
 export function exportPage(repo, number) {
   const data = lookupData(repo, number);
   if (!data) return null;
-  checkSchema(data, `${repo.split('/').at(-1)}-${number}.json`);
+  checkReviewFile(data, `${repo.split('/').at(-1)}-${number}.json`);
   return renderReview(data, fetchPr(data.repo, data.pr), { static: true });
 }
 

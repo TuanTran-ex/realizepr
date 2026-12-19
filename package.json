@@ -25,6 +25,7 @@
     "docs/ADOPTING.md",
     "docs/vi",
     "*.mjs",
+    "schema.json",
     "*.client.js",
     "style.css",
     "AUTHORING.md",
