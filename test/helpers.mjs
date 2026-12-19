@@ -66,7 +66,7 @@ export function makeLocalProject(config = {}) {
   const configFile = path.join(projectDir, 'realizepr.config.json');
   fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf8')), ...config }));
   fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), JSON.stringify({ repo: 'demo', pr: 1, source: 'git', base: 'HEAD~1', head: 'HEAD', decisions: [] }));
-  return projectDir;
+  return fs.realpathSync(projectDir); // macOS temp folders sit behind a symlink; the server reports the real path
 }
 
 export async function waitFor(check, { tries = 100, delay = 100 } = {}) {
