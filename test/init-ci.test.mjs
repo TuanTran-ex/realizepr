@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { listPublishers } from '../ci.mjs';
+import { listPublishers, detectVisibility, publisherBlockReason } from '../ci.mjs';
 import { repoRoot, runHub, makeTempDir } from './helpers.mjs';
 
 const version = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).version;
 
 function initWorkflow(...extraArgs) {
   const projectDir = makeTempDir('realizepr-ci-');
-  const result = runHub(['init', '--ci', ...extraArgs], { cwd: projectDir });
+  // visibility cannot be determined in tests, so public publishers need the explicit confirmation (FR-023)
+  const confirm = extraArgs.some((arg) => arg === 'cloudflare' || arg === 'pages') && !extraArgs.includes('--no-confirm') ? ['--confirm-public'] : [];
+  const result = runHub(['init', '--ci', ...extraArgs.filter((arg) => arg !== '--no-confirm'), ...confirm], { cwd: projectDir });
   const workflowFile = path.join(projectDir, '.github', 'workflows', 'realizepr.yml');
   return { projectDir, result, workflow: fs.existsSync(workflowFile) ? fs.readFileSync(workflowFile, 'utf8') : null };
 }
@@ -102,6 +104,40 @@ test('the pages publish script creates gh-pages, then updates it on the next run
     assert.equal(result.status, 0, result.stderr);
     assert.equal(bash('git -C remote.git show gh-pages:pr-12/index.html', rootDir).stdout, `<p>run ${run}</p>`);
   }
+});
+
+// ---- FR-023: safe default publishing ----
+
+test('a private repo choosing pages or cloudflare without confirmation stops and writes nothing', () => {
+  for (const publisher of ['pages', 'cloudflare']) {
+    const { result, workflow, projectDir } = initWorkflow('--publisher', publisher, '--no-confirm');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /private/);
+    assert.match(result.stderr, /--confirm-public/);
+    assert.equal(workflow, null);
+    assert.ok(!fs.existsSync(path.join(projectDir, '.github')));
+  }
+});
+
+test('a confirmed public publisher writes a warning into the workflow; artifact needs no confirmation', () => {
+  const { workflow } = initWorkflow('--publisher', 'pages');
+  assert.ok(workflow.includes('::warning::') && workflow.includes('--confirm-public'));
+  assert.ok(!initWorkflow().workflow.includes('::warning::'));
+});
+
+test('visibility: only an explicit "false" from gh means public; failures count as private', () => {
+  assert.equal(detectVisibility(() => 'false\n'), 'public');
+  assert.equal(detectVisibility(() => 'true\n'), 'private');
+  assert.equal(detectVisibility(() => ''), 'private');
+  assert.equal(detectVisibility(() => { throw new Error('gh missing'); }), 'private');
+});
+
+test('the block applies to cloudflare and pages on private repos only', () => {
+  assert.ok(publisherBlockReason({ publisher: 'pages', visibility: 'private', confirmedPublic: false }));
+  assert.ok(publisherBlockReason({ publisher: 'cloudflare', visibility: 'private', confirmedPublic: false }));
+  assert.equal(publisherBlockReason({ publisher: 'artifact', visibility: 'private', confirmedPublic: false }), null);
+  assert.equal(publisherBlockReason({ publisher: 'pages', visibility: 'public', confirmedPublic: false }), null);
+  assert.equal(publisherBlockReason({ publisher: 'pages', visibility: 'private', confirmedPublic: true }), null);
 });
 
 // ---- NFR-010 / FR-024: config and plugins come from the base branch, the PR is data only ----

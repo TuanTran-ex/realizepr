@@ -10,6 +10,8 @@ realizepr init --ci                          # publisher: artifact (default)
 realizepr init --ci --publisher cloudflare   # or: pages
 ```
 
+For a private repository (or when its visibility cannot be determined with `gh`), `cloudflare` and `pages` are refused: the pages may be readable by anyone. Add `--confirm-public` to accept that; the workflow then carries a warning step.
+
 This writes `.github/workflows/realizepr.yml` (and `realizepr.config.json` plus `.realizepr/` when missing). Commit them.
 
 ## Everyday flow
