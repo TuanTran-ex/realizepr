@@ -154,8 +154,19 @@ else if (cmd === 'up') {
   else {
     const idle = config.server.idleMinutes;
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port), '--idle', String(idle)], { detached: true, stdio: 'ignore', cwd: config.projectRoot });
+    // report "started" only once the server wrote its state file; a server that dies at once (port in use) is an error
+    const outcome = await new Promise((resolve) => {
+      const begun = Date.now();
+      child.once('exit', (code) => resolve({ exited: true, code }));
+      const poll = setInterval(() => {
+        if (readState(config)?.pid === child.pid) { clearInterval(poll); resolve({ ready: true }); }
+        else if (Date.now() - begun > 8000) { clearInterval(poll); resolve({ slow: true }); }
+      }, 100);
+      child.once('exit', () => clearInterval(poll));
+    });
     child.unref();
-    ok(`started (PID ${child.pid}, port ${port}; the first build takes ~10s; it stops after ${idle} min without activity): http://127.0.0.1:${port}/`);
+    if (outcome.exited) fail(`the server did not start (it exited with code ${outcome.code}). Is port ${port} already in use? Try another one: realizepr up <port>`, 1);
+    ok(`started (PID ${child.pid}, port ${port}${outcome.slow ? '; still starting' : ''}; the first build takes ~10s; it stops after ${idle} min without activity): http://127.0.0.1:${port}/`);
   }
 } else if (cmd === 'check') {
   const [repo, pr] = args; if (!repo || !pr) fail('usage: realizepr check <owner/repo> <pr>');
@@ -216,13 +227,29 @@ else if (cmd === 'status') {
     const repo = resolveRepo(config);
     const found = fetchReviewFile({ config, repo, number: args[0] });
     try { checkReviewFile(found.data, found.name); } catch (error) { throw new OpenError(`the review file of PR #${args[0]} is not valid: ${error.message}`); }
+    // a review file of the same name in the project's own data folder would hide the one from the PR
+    const own = path.join(DATA, found.name);
+    if (fs.existsSync(own)) {
+      let same = false;
+      try { same = JSON.stringify(JSON.parse(fs.readFileSync(own, 'utf8'))) === JSON.stringify(found.data); } catch { /* not valid JSON: different */ }
+      if (!same) throw new OpenError(`${path.relative(config.projectRoot, own)} already exists in your data folder with different content and would hide the review file of PR #${args[0]}. Rename or remove it, then run open again.`);
+    }
     fs.mkdirSync(OPENED, { recursive: true });
     const file = path.join(OPENED, found.name);
     const page = `${found.name.replace(/\.json$/, '')}.html`;
     const existing = await runningServer(config);
     const hadFile = fs.existsSync(file);
+    let since = Date.now();
     fs.writeFileSync(file, JSON.stringify(found.data, null, 2));
-    const waitForPage = async (port) => { for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/${page}`)).status === 200) return true; } catch { /* not yet */ } await new Promise((resolve) => setTimeout(resolve, 100)); } return false; };
+    // the page counts only when the server built it after the file was written (an older page is stale)
+    const waitForPage = async (port) => {
+      for (let i = 0; i < 300; i++) {
+        const built = fs.statSync(path.join(SITE, page), { throwIfNoEntry: false });
+        if (built && built.mtimeMs >= since) { try { if ((await fetch(`http://127.0.0.1:${port}/${page}`)).status === 200) return true; } catch { /* not yet */ } }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
     if (existing) {
       // a server that is not ours stays as it is: we only hand it the page and leave (FR-026)
       if (!(await waitForPage(existing.port))) fail(`the running server (PID ${existing.pid}) did not build the page of PR #${args[0]}`);

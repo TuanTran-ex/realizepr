@@ -149,5 +149,11 @@
   "c.chat.consent.failed": "Could not save your choice: {error}",
   "c.chat.declined.title": "Chat is off for you",
   "c.chat.declined.text": "You declined to send file content to an AI, so nothing is sent. You can change your mind at any time.",
-  "c.chat.declined.again": "Review the notice again"
+  "c.chat.declined.again": "Review the notice again",
+  "c.chat.notConfigured.title": "No chat command is set",
+  "c.chat.notConfigured.text": "Set \"chat.command\" or \"chat.custom\" in realizepr.config.json, or set \"chat.enabled\" to false. Nothing was sent.",
+  "c.chat.disabled.title": "Chat is turned off",
+  "c.chat.disabled.text": "This project turned chat off with \"chat.enabled\": false in realizepr.config.json.",
+  "c.chat.stateError.title": "Chat is not available",
+  "c.chat.stateError.text": "The page could not read the chat state, so chat stays closed and nothing is sent. Check that realizepr serve or open is still running, then reopen this drawer."
 }

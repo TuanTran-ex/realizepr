@@ -40,7 +40,8 @@ export function writeLocal(config, patch) {
 // FR-011: `claude` is built in; any other CLI is a custom command set in the repo config (chat.custom, or a chat.command other than claude)
 export function providers(config) {
   const chat = config.chat;
-  const list = [{ id: 'claude', command: 'claude', args: DEFAULTS.chat.args, builtIn: true }];
+  // the built-in provider follows chat.args when the project keeps `claude` as its command (a project may tune the flags)
+  const list = [{ id: 'claude', command: 'claude', args: chat.command === 'claude' && Array.isArray(chat.args) ? chat.args : DEFAULTS.chat.args, builtIn: true }];
   const custom = chat.custom?.command ? { command: chat.custom.command, args: chat.custom.args || [] } : chat.command && chat.command !== 'claude' ? { command: chat.command, args: chat.args || [] } : null;
   if (custom) list.push({ id: 'custom', ...custom, builtIn: false });
   return list;

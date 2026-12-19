@@ -227,3 +227,9 @@ test('no secret is committed anywhere in the published files', () => {
   const offenders = listPublishedFiles().filter((file) => pattern.test(fs.readFileSync(path.join(repoRoot, file), 'utf8')));
   assert.deepEqual(offenders, []);
 });
+
+test('the built-in claude provider keeps the flags the project set in chat.args', () => {
+  const projectDir = makeLocalProject({ chat: { enabled: true, command: 'claude', args: ['-p', '--model', '{model}', '--my-flag'], model: 'haiku' } });
+  const claude = providers(init(projectDir)).find((provider) => provider.id === 'claude');
+  assert.deepEqual(claude.args, ['-p', '--model', '{model}', '--my-flag']);
+});

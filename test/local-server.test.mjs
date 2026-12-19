@@ -8,7 +8,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { runHub, makeLocalProject, freePort, waitFor, httpGet, httpPost, withServe } from './helpers.mjs';
-import { isAlive, readState } from '../server-state.mjs';
+import { isAlive, readState, writeState, runningServer } from '../server-state.mjs';
 import { init } from '../src.mjs';
 
 const stateOf = (projectDir) => path.join(projectDir, '.realizepr', 'server.json');
@@ -146,4 +146,52 @@ test('the probe answers with the project and PID so that open can tell a realize
     const body = JSON.parse((await httpGet(port, '/__realizepr')).text);
     assert.deepEqual(body, { realizepr: true, project: fs.realpathSync(projectDir), pid: child.pid, port });
   });
+});
+
+// ---- guards that must be caught if removed ----
+
+test('POST /__ask with a known PR and a foreign origin is refused for its origin, before any command runs', async () => {
+  const projectDir = makeLocalProject();
+  await withServe(projectDir, async (port) => {
+    const body = { repo: 'demo', pr: 1, path: 'a.js', question: 'why?', history: [] };
+    const foreign = await httpPost(port, '/__ask', body, { origin: 'http://evil.example' });
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.body.error, 'invalid origin');
+    const consent = await httpPost(port, '/__chat/consent', { decision: 'accepted' }, { origin: 'http://evil.example' });
+    assert.equal(consent.body.error, 'invalid origin');
+    assert.ok(!fs.existsSync(path.join(projectDir, '.realizepr', 'local.json')), 'nothing was stored');
+  });
+});
+
+test('a server of this project whose PID differs from the state file is not taken for the recorded one', async () => {
+  const projectDir = makeLocalProject();
+  await withServe(projectDir, async (port, child) => {
+    const config = init(projectDir);
+    writeState(config, { pid: process.pid, port, started_at: new Date().toISOString(), last_activity_at: new Date().toISOString() }); // alive, but not the one on that port
+    assert.notEqual(child.pid, process.pid);
+    assert.equal(await runningServer(config), null);
+    writeState(config, { pid: child.pid, port, started_at: new Date().toISOString(), last_activity_at: new Date().toISOString() });
+    assert.equal((await runningServer(config)).pid, child.pid);
+  });
+});
+
+test('polling the probe does not keep an idle server alive', async () => {
+  const projectDir = makeLocalProject();
+  await withServe(projectDir, async (port, child) => {
+    const poll = setInterval(() => { httpGet(port, '/__realizepr').catch(() => {}); }, 300);
+    try { await waitFor(() => !isAlive(child.pid), { tries: 100 }); } finally { clearInterval(poll); }
+    assert.equal(isAlive(child.pid), false);
+  }, ['--idle', '0.05']);
+});
+
+test('up reports an error, not "started", when the port is already taken', async () => {
+  const projectDir = makeLocalProject();
+  const blocker = http.createServer((req, res) => res.end('x')).listen(0, '127.0.0.1');
+  await new Promise((resolve) => blocker.once('listening', resolve));
+  try {
+    const result = runHub(['up', String(blocker.address().port)], { cwd: projectDir });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout, /started/);
+    assert.match(result.stderr, /did not start/);
+  } finally { blocker.close(); }
 });

@@ -167,3 +167,45 @@ test('the review file of a different PR in the data folder is not taken for this
   const fake = makeFakeGh(fixtures({ contents: { '.realizepr/data/widgets-7.json': JSON.stringify(REVIEW({ pr: 5 })) } }));
   assert.equal(runOpen(projectDir, fake, makeFakeBrowser()).status, 3);
 });
+
+test('for a PR from a fork the review file is fetched from the fork, at the PR head commit', async () => {
+  const projectDir = makeLocalProject();
+  const fx = fixtures();
+  fx.prs[7].headRepo = 'someone/widgets-fork';
+  const fake = makeFakeGh(fx);
+  const child = spawn(process.execPath, [binHubPath, 'open', '7'], { cwd: projectDir, env: { ...process.env, ...fake.env, REALIZEPR_BROWSER: 'none' }, stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  try {
+    await waitFor(() => out.includes('Nhấn Ctrl+C để dừng'));
+    const fetched = fake.calls().find((call) => call.startsWith('api') && call.includes('contents/'));
+    assert.match(fetched, /repos\/someone\/widgets-fork\/contents\/\.realizepr\/data\/widgets-7\.json\?ref=abcdef1234567890abcdef1234567890abcdef12/);
+  } finally { child.kill('SIGINT'); }
+});
+
+test('a file of the same name already in your data folder with other content blocks open instead of hiding the PR page', () => {
+  const projectDir = makeLocalProject();
+  fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'widgets-7.json'), JSON.stringify(REVIEW({ summary: 'my own local notes' })));
+  const result = runOpen(projectDir, makeFakeGh(fixtures()), makeFakeBrowser());
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /already exists in your data folder with different content/);
+  assert.ok(fs.existsSync(path.join(projectDir, '.realizepr', 'data', 'widgets-7.json')), 'your file is untouched');
+});
+
+test('a fetched file that was already in the opened folder is not deleted when open stops', async () => {
+  const projectDir = makeLocalProject();
+  const openedDir = path.join(projectDir, '.realizepr', 'cache', 'opened');
+  fs.mkdirSync(openedDir, { recursive: true });
+  const kept = path.join(openedDir, 'widgets-7.json');
+  fs.writeFileSync(kept, JSON.stringify(REVIEW()));
+  const fake = makeFakeGh(fixtures());
+  const child = spawn(process.execPath, [binHubPath, 'open', '7'], { cwd: projectDir, env: { ...process.env, ...fake.env, REALIZEPR_BROWSER: 'none' }, stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => (out += chunk));
+  const exited = new Promise((resolve) => child.on('close', resolve));
+  try {
+    await waitFor(() => out.includes('Nhấn Ctrl+C để dừng'));
+    child.kill('SIGINT'); await exited;
+    assert.ok(fs.existsSync(kept));
+  } finally { child.kill('SIGKILL'); }
+});

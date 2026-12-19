@@ -149,5 +149,11 @@
   "c.chat.consent.failed": "Không lưu được lựa chọn của bạn: {error}",
   "c.chat.declined.title": "Chat đang tắt với bạn",
   "c.chat.declined.text": "Bạn đã từ chối gửi nội dung file cho AI nên không có gì được gửi. Bạn có thể đổi ý bất cứ lúc nào.",
-  "c.chat.declined.again": "Xem lại thông báo"
+  "c.chat.declined.again": "Xem lại thông báo",
+  "c.chat.notConfigured.title": "Chưa đặt lệnh chat",
+  "c.chat.notConfigured.text": "Đặt \"chat.command\" hoặc \"chat.custom\" trong realizepr.config.json, hoặc đặt \"chat.enabled\" là false. Chưa gửi gì cả.",
+  "c.chat.disabled.title": "Chat đã tắt",
+  "c.chat.disabled.text": "Project này đã tắt chat bằng \"chat.enabled\": false trong realizepr.config.json.",
+  "c.chat.stateError.title": "Chat chưa dùng được",
+  "c.chat.stateError.text": "Trang không đọc được trạng thái chat nên chat vẫn đóng và không gửi gì. Kiểm tra realizepr serve hoặc open còn chạy không, rồi mở lại ngăn này."
 }
