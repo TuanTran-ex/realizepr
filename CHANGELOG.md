@@ -4,6 +4,8 @@ All notable changes are listed here. This project follows [Semantic Versioning](
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 - CI runs the test suite on Linux and macOS.
 - Releases are published to npm from version tags in CI, with provenance.
