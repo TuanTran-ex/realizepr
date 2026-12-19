@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlugins } from '../plugins.mjs';
 import { isAllowedOrigin, isAllowedHost } from '../server-guard.mjs';
-import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing } from '../ci.mjs';
+import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing, PUBLIC_PUBLISHERS, detectVisibility, publisherBlockReason } from '../ci.mjs';
 import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
 import { CONFIG_NAME, LEGACY_CONFIG_NAME, loadConfig } from '../config.mjs';
 
@@ -18,6 +18,7 @@ Usage: realizepr <command> [args]
 
   init [--language <code>]          create ${CONFIG_NAME} and the data folders in the current directory
   init --ci [--publisher <name>]    also install the GitHub Actions workflow (artifact is the default)
+                                    cloudflare/pages on a private repo need --confirm-public
   init --agent                      also install the agent skill, AGENTS.md block and hooks for every supported tool
   init --agents <list>              the same for some tools only: claude,codex,copilot,antigravity
   doctor                            check Node, gh, the chat command and the config
@@ -73,9 +74,12 @@ function doctor() {
   console.log(lines.join('\n')); process.exit(bad ? 1 : 0);
 }
 
-function addCiWorkflow(publisher, { printSnippet }) {
+function addCiWorkflow(publisher, { printSnippet, confirmPublic, visibility: knownVisibility }) {
   const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
-  const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version });
+  const visibility = knownVisibility ?? (PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public');
+  const blocked = publisherBlockReason({ publisher, visibility, confirmedPublic: confirmPublic });
+  if (blocked) fail(blocked, 2);
+  const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version, warnPublic: PUBLIC_PUBLISHERS.includes(publisher) && visibility !== 'public' });
   ok(`Installed ${path.relative(process.cwd(), workflowFile)} (publisher: ${publisher}).`);
   if (printSnippet) ok(`\nAdd this to the project's AGENTS.md so agents publish review pages through CI:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then commit that file to the PR branch and push. CI posts the page link on the PR.`);
 }
@@ -93,7 +97,7 @@ function addAgentFiles(tools) {
 }
 
 function addExtras(options) {
-  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent });
+  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent, confirmPublic: options.confirmPublic, visibility: options.visibility });
   if (options.agent) addAgentFiles(options.tools);
 }
 
@@ -108,6 +112,12 @@ function init(options) {
   const wantsExtras = options.ci || options.agent;
   const publisher = options.publisher || 'artifact';
   if (options.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
+  // a blocked publisher stops here, before anything is written (FR-023)
+  if (options.ci) {
+    options.visibility = PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public';
+    const blocked = publisherBlockReason({ publisher, visibility: options.visibility, confirmedPublic: options.confirmPublic });
+    if (blocked) fail(blocked, 2);
+  }
   // an existing config, under either name, is kept: a new file must not shadow the legacy one
   if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) return addExtras(options);
   if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);
@@ -128,7 +138,7 @@ const [cmd, ...args] = process.argv.slice(2);
 const flagValue = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') ok(USAGE);
-else if (cmd === 'init') init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher') });
+else if (cmd === 'init') init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher'), confirmPublic: args.includes('--confirm-public') });
 else if (cmd === 'doctor') doctor();
 else if (cmd === 'guide') ok(`${fs.readFileSync(path.join(TOOL_ROOT, 'AUTHORING.md'), 'utf8')}\nExample data file: ${path.join(TOOL_ROOT, 'examples', 'example-pr.json')}`);
 else if (cmd === 'up') {

@@ -14,5 +14,13 @@ Only the maintainer can do this. Tick each item and add the date when it is done
 ## Each release
 
 1. Update `version` in `package.json` and add a `## [x.y.z]` section to `CHANGELOG.md`.
-2. Make sure `npm test` is green.
+2. Make sure `npm test` is green, and run the browser check below.
 3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The workflow fails if the tag does not match `package.json`.
+
+## Browser check (NFR-005, NFR-006)
+
+The review page must render correctly on the two latest versions of Chrome, Firefox and Safari. Before a release, open a built review page (for example `realizepr build --static`) in each browser, in both `en` and `vi`, and record the result here. `npm test` already checks that `en` and `vi` have identical keys.
+
+| Date | Release | Chrome | Firefox | Safari | Checked by |
+|---|---|---|---|---|---|
+| 2026-12-19 | 0.1.1-rc.1 | pass | pass | pass | maintainer |

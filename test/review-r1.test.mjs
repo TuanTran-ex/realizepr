@@ -134,7 +134,7 @@ test('a failing onBuilt listener does not stop the others', () => {
 
 test('the cloudflare deploy uploads only the review page, not a site folder of the repository', () => {
   const projectDir = makeTempDir();
-  runHub(['init', '--ci', '--publisher', 'cloudflare'], { cwd: projectDir });
+  runHub(['init', '--ci', '--publisher', 'cloudflare', '--confirm-public'], { cwd: projectDir });
   const workflow = read(projectDir, '.github', 'workflows', 'realizepr.yml');
   const script = workflow.split('- name: Deploy to Cloudflare Pages')[1].split('run: |\n')[1].split('\n      - name:')[0]
     .replace(/^ {10}/gm, '').replaceAll('${{ vars.CLOUDFLARE_PAGES_PROJECT }}', 'team').replaceAll('${{ github.event.pull_request.number }}', '12');

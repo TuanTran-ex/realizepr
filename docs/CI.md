@@ -10,6 +10,8 @@ realizepr init --ci                          # publisher: artifact (default)
 realizepr init --ci --publisher cloudflare   # or: pages
 ```
 
+For a private repository (or when its visibility cannot be determined with `gh`), `cloudflare` and `pages` are refused: the pages may be readable by anyone. Add `--confirm-public` to accept that; the workflow then carries a warning step.
+
 This writes `.github/workflows/realizepr.yml` (and `realizepr.config.json` plus `.realizepr/` when missing). Commit them.
 
 ## Everyday flow
@@ -53,5 +55,5 @@ CI pages are static: changed files are embedded (limits: `static.embedMaxKbPerFi
 
 - Verdicts and notes stay in each reader's browser.
 - Old previews and `gh-pages` folders are not cleaned up.
-- Plugins listed in the repository's config run in CI with the pull request's code.
+- CI reads `realizepr.config.json` and plugins from the base branch; from the pull request it takes only the review data files (`*.json` in the data folder). A PR that edits the config or plugins takes effect only after it is merged. Re-run `realizepr init --ci` to update an older workflow.
 - The workflow installs `realizepr` from npm at the version you initialized with; re-run `realizepr init --ci` to update it.

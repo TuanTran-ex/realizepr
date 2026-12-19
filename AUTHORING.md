@@ -24,6 +24,7 @@ Write in the language your reviewers read (the `language` config only controls t
 ```
 schemaVersion                 1 (data format version; missing means 1)
 repo, pr                      "your-org/your-repo", 65
+author                        "agent" or "human": who wrote this file; the page shows a label (missing: "not specified")
 summary                       2-4 sentences: what the PR does, why, what users see
 risks[]                       easy-to-get-wrong spots + consequence
 verify[]                      what was verified (and what was not)
@@ -44,6 +45,8 @@ relations[]                   optional: [fromPath, toPath, "label"] for relation
 skip[]                        {match, reason} files not worth reading (agent ledgers, lockfiles...)
 notes{path: text}             alternative to `what` per file
 ```
+The file is validated against `schema.json` (`realizepr check` names the offending field); unknown fields are kept. The page warns when the file is older than the latest commit or a changed file has no explanation; the warning never fails CI.
+
 Spec/test files need no `what`: the page shows the changed `describe/it` lines.
 
 ## Saving tokens

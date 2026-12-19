@@ -64,10 +64,34 @@ export function listPublishers(toolRoot) {
   return fs.readdirSync(path.join(toolRoot, 'ci', 'templates')).filter((file) => file.endsWith('.yml')).map((file) => file.slice(0, -4)).sort();
 }
 
-export function installWorkflow({ projectRoot, toolRoot, publisher, packageName, version }) {
+// Publishers that make the page reachable outside the repository's own access control (FR-023).
+export const PUBLIC_PUBLISHERS = ['cloudflare', 'pages'];
+
+// 'public' only when GitHub says so; any failure or unexpected answer counts as private.
+export function detectVisibility(runGh) {
+  try {
+    const answer = runGh(['repo', 'view', '--json', 'isPrivate', '--jq', '.isPrivate']).trim();
+    return answer === 'false' ? 'public' : 'private';
+  } catch {
+    return 'private';
+  }
+}
+
+// Why install must stop, or null when it may go on.
+export function publisherBlockReason({ publisher, visibility, confirmedPublic }) {
+  if (!PUBLIC_PUBLISHERS.includes(publisher) || visibility === 'public' || confirmedPublic) return null;
+  return `publisher "${publisher}" can make review pages readable by anyone, and this repository is private (or its visibility could not be determined). Use the default "artifact" publisher, or add --confirm-public if you accept that the pages may be public.`;
+}
+
+const PUBLIC_WARNING_STEP = `      - name: Warn that the review page may be public
+        run: echo "::warning::This workflow was installed with --confirm-public for a private repository: review pages may be readable by anyone."
+`;
+
+export function installWorkflow({ projectRoot, toolRoot, publisher, packageName, version, warnPublic = false }) {
   const known = listPublishers(toolRoot);
   if (!known.includes(publisher)) throw new Error(`unknown publisher "${publisher}" (known: ${known.join(', ')})`);
-  const template = fs.readFileSync(path.join(toolRoot, 'ci', 'templates', `${publisher}.yml`), 'utf8');
+  let template = fs.readFileSync(path.join(toolRoot, 'ci', 'templates', `${publisher}.yml`), 'utf8');
+  if (warnPublic) template = template.replace('    steps:\n', `    steps:\n${PUBLIC_WARNING_STEP}`);
   const workflowFile = path.join(projectRoot, '.github', 'workflows', 'realizepr.yml');
   fs.mkdirSync(path.dirname(workflowFile), { recursive: true });
   fs.writeFileSync(workflowFile, template.replaceAll('__PACKAGE__', packageName).replaceAll('__VERSION__', version));
