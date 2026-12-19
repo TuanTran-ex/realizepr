@@ -71,7 +71,8 @@ function fetchGit(data) {
   const files = parseDiff(gitIn(repoPath, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', mergeBase, head]));
   const commits = gitIn(repoPath, ['log', '--format=%H', `${mergeBase}..${head}`]).split('\n').filter(Boolean);
   const title = data.title || gitIn(repoPath, ['log', '-1', '--format=%s', head]).trim();
-  const meta = { number: data.pr, title, url: null, headRefOid: head, baseRefName: baseRef, headRefName: headRef, state: 'LOCAL', commits,
+  const headCommittedAt = gitIn(repoPath, ['log', '-1', '--format=%cI', head]).trim();
+  const meta = { number: data.pr, title, url: null, headRefOid: head, baseRefName: baseRef, headRefName: headRef, state: 'LOCAL', commits, headCommittedAt,
     additions: files.reduce((sum, file) => sum + file.add, 0), deletions: files.reduce((sum, file) => sum + file.del, 0), source: 'git', repoPath };
   return { meta, files };
 }
@@ -79,6 +80,7 @@ function fetchGit(data) {
 function fetchGithub({ repo, number }) {
   const meta = JSON.parse(gh(['pr', 'view', String(number), '--repo', repo, '--json',
     'number,title,url,headRefOid,baseRefName,headRefName,additions,deletions,state,commits']));
+  meta.headCommittedAt = meta.commits?.at(-1)?.committedDate ?? null;
   fs.mkdirSync(CACHE, { recursive: true });
   const cacheFile = path.join(CACHE, `${repo.replace('/', '__')}-${number}-${meta.headRefOid}.diff`);
   let diff;
@@ -419,12 +421,30 @@ function renderGuide(guide) {
   ${guide.outOfScope?.length ? `<div><h3>${t('guide.outOfScope')}</h3>${list(guide.outOfScope)}</div>` : ''}</section>`;
 }
 
-export function renderReview(data, pr, options = {}) {
-  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
-  try { return renderReviewPage(data, pr); } finally { staticRender = null; }
+// When the review file was last committed: a CI sidecar "<file>.committed" (the data file is copied there
+// without history), else git history of the file; null when unknown (an uncommitted file counts as fresh).
+export function reviewFileTime(name) {
+  const sidecar = path.join(DATA, `${name}.committed`);
+  try {
+    if (fs.existsSync(sidecar)) { const text = fs.readFileSync(sidecar, 'utf8').trim(); return Number.isNaN(Date.parse(text)) ? null : text; }
+    const text = execFileSync('git', ['-C', DATA, 'log', '-1', '--format=%cI', '--', name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return text || null;
+  } catch { return null; }
 }
 
-function renderReviewPage(data, pr) {
+// FR-003: two signals, neither ever fails CI. changedFiles without any explanation are listed.
+export function staleness({ headCommittedAt, reviewCommittedAt, unmentioned }) {
+  const head = Date.parse(headCommittedAt), review = Date.parse(reviewCommittedAt);
+  const newerCommit = Number.isFinite(head) && Number.isFinite(review) && head > review;
+  return { stale: newerCommit || unmentioned.length > 0, newerCommit, unmentioned };
+}
+
+export function renderReview(data, pr, options = {}) {
+  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
+  try { return renderReviewPage(data, pr, options); } finally { staticRender = null; }
+}
+
+function renderReviewPage(data, pr, options = {}) {
   const key = `${data.repo}#${data.pr}`;
   const byPath = new Map(pr.files.map((file) => [file.path, file]));
   const used = new Set();
@@ -471,6 +491,15 @@ function renderReviewPage(data, pr) {
   const graph = buildGraph({ t, files: graphFiles, decisionOf, titles: (data.decisions || []).map((d) => d.title),
     whatOf: new Map([...infoFor].map(([filePath, info]) => [filePath, info.what])), relations: data.relations || [],
     getContent: (filePath) => { try { return fileContent(data.repo, data.pr, filePath).content; } catch { return null; } } });
+  // an explanation exists when a decision claims the file or notes mention it; skipped files are covered by their reason
+  const unmentioned = rest.filter((file) => !notes[file.path]).map((file) => file.path);
+  const stale = staleness({ headCommittedAt: pr.meta.headCommittedAt, reviewCommittedAt: options.reviewCommittedAt, unmentioned });
+  const staleHtml = stale.stale ? `<section class="card stale" role="alert"><h2>${t('stale.title')}</h2>
+    ${stale.newerCommit ? `<p>${t('stale.newer', { commit: esc(pr.meta.headCommittedAt), review: esc(options.reviewCommittedAt) })}</p>` : ''}
+    ${unmentioned.length ? `<p>${t('stale.files')}</p><ul>${unmentioned.map((file) => `<li><code>${esc(file)}</code></li>`).join('')}</ul>` : ''}</section>` : '';
+  const sourceKind = ['agent', 'human'].includes(data.author) ? data.author : 'unspecified';
+  const sourceHtml = `<p class="source" data-source="${sourceKind}"><b>${t(`source.${sourceKind}`)}.</b> ${t('source.reminder')}</p>`;
+  const builtAt = (options.builtAt ?? new Date()).toISOString();
   return page(`PR ${data.pr} · ${pr.meta.title}`, `
 <div class="wrap">
   <div class="top"><a href="index.html" class="sub">${t('page.back')}</a>
@@ -478,9 +507,11 @@ function renderReviewPage(data, pr) {
     <div class="meta"><span><b>${esc(data.repo)}</b> #${esc(data.pr)}</span><span>${esc(pr.meta.headRefName)} → ${esc(pr.meta.baseRefName)}</span>
       <span>${t('page.files', { n: pr.files.length })} · <b class="a">+${pr.meta.additions}</b> <b class="d">-${pr.meta.deletions}</b></span>
       <span>${t('page.commits', { n: pr.meta.commits.length })}</span><span>${esc(pr.meta.state)}</span>
+      <span class="build">${t('page.commit', { sha: `<code>${esc(String(pr.meta.headRefOid).slice(0, 7))}</code>` })} · ${t('page.builtAt', { time: `<time datetime="${esc(builtAt)}">${esc(builtAt)}</time>` })}</span>
       </div>${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('page.openPr', { pr: esc(data.pr) })}</a>` : ''}</div>
   <nav class="tabs"><button data-tab="review" class="on">${t('page.tabReview')}</button><button data-tab="graph">${t('page.tabGraph')}</button></nav>
   <div id="tab-review">
+  ${staleHtml}${sourceHtml}
   ${data.summary ? `<p class="lead">${esc(data.summary)}</p>` : ''}
   ${renderGuide(data.guide)}
   ${(data.risks || []).length ? `<section class="card"><h2>${t('page.risks')}</h2><ul>${data.risks.map((risk) => `<li>${esc(risk)}</li>`).join('')}</ul></section>` : ''}
@@ -528,7 +559,7 @@ export function buildOne(name) {
   const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
   checkReviewFile(data, name);
   const outFile = path.join(SITE, name.replace(/\.json$/, '.html'));
-  fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr)));
+  fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr), { reviewCommittedAt: reviewFileTime(name) }));
   return outFile;
 }
 
@@ -541,7 +572,7 @@ export function buildAll({ static: staticMode = false } = {}) {
       const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
       checkReviewFile(data, name);
       const pr = fetchPr(data.repo, data.pr);
-      fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode }));
+      fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode, reviewCommittedAt: reviewFileTime(name) }));
       entries.push({ href: out, title: pr.meta.title, repo: data.repo, pr: data.pr, files: pr.files.length, add: pr.meta.additions, del: pr.meta.deletions, state: pr.meta.state, key: `${data.repo}#${data.pr}`, total: (data.decisions || []).length });
     } catch (error) { console.error(`! ${name}: ${error.message.split('\n')[0]}`); }
   }
@@ -555,7 +586,8 @@ export function exportPage(repo, number) {
   const data = lookupData(repo, number);
   if (!data) return null;
   checkReviewFile(data, `${repo.split('/').at(-1)}-${number}.json`);
-  return renderReview(data, fetchPr(data.repo, data.pr), { static: true });
+  const name = fs.readdirSync(DATA).find((file) => { try { const candidate = JSON.parse(fs.readFileSync(path.join(DATA, file), 'utf8')); return file.endsWith('.json') && candidate.repo === repo && String(candidate.pr) === String(number); } catch { return false; } });
+  return renderReview(data, fetchPr(data.repo, data.pr), { static: true, reviewCommittedAt: name ? reviewFileTime(name) : null });
 }
 
 // ---- scaffold: compact fact sheet for the LLM (cheap to read instead of the whole diff) ----

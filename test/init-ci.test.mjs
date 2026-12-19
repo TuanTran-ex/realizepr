@@ -177,7 +177,8 @@ test('a PR that edits the config or plugins does not change what CI reads', () =
     const result = spawnSync('bash', ['-e', '-c', takeScript(workflow)], { cwd: workDir, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(fs.readFileSync(path.join(workDir, 'realizepr.config.json'), 'utf8'), baseConfig, publisher);
-    assert.deepEqual(fs.readdirSync(path.join(workDir, 'data')), ['repo-1.json'], publisher);
+    // the PR's data file arrives with a commit-time sidecar; nothing else (no .txt, no symlink) does
+    assert.deepEqual(fs.readdirSync(path.join(workDir, 'data')).sort(), ['repo-1.json', 'repo-1.json.committed'], publisher);
     assert.ok(!fs.existsSync(path.join(workDir, 'evil')) && !fs.existsSync(path.join(workDir, 'evil.mjs')), publisher);
   }
 });

@@ -26,6 +26,7 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           path: realizepr-pr
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -43,7 +44,12 @@ jobs:
           done
           mkdir -p "$data_dir"
           if [ -d "realizepr-pr/$data_dir" ]; then
-            find "realizepr-pr/$data_dir" -maxdepth 1 -type f -name '*.json' -exec cp -t "$data_dir" {} +
+            # the commit time of each file lets the page warn when the description is older than the latest commit
+            find "realizepr-pr/$data_dir" -maxdepth 1 -type f -name '*.json' -print0 | while IFS= read -r -d '' file; do
+              name="$(basename "$file")"
+              cp "$file" "$data_dir/$name"
+              git -C realizepr-pr log -1 --format=%cI -- "$data_dir/$name" > "$data_dir/$name.committed" 2>/dev/null || true
+            done
           fi
       - name: Export the review page
         id: export
