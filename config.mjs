@@ -21,7 +21,8 @@ export const DEFAULTS = {
   // Modules (relative path or package name) exporting register({ registerSource, onBuilt, parseDiff }).
   plugins: [],
   // Static pages (CI, export): how much full-file content may be embedded.
-  static: { embedMaxKbPerFile: 200, embedMaxKbTotal: 1500 },
+  // embedMaxKbPage: once diff + full-file markup reaches this size, later files get no full-file view. Diffs are never dropped.
+  static: { embedMaxKbPerFile: 200, embedMaxKbTotal: 1500, embedMaxKbPage: 5120 },
   // CI: comment on a pull request that has no review data file. The page itself is always optional.
   ci: { remindMissing: true },
   // Claude Code hook: commands that open a pull request. Add your team's own PR script here.

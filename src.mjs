@@ -305,18 +305,29 @@ function renderSpecSummary(file) {
   return `<div class="specsum">${head}${rows.length ? `<div class="code"><table>${rows.join('')}</table></div>` : `<p class="note">${t('spec.none')}</p>`}</div>`;
 }
 
-// Set only while a static page is rendered: { repo, meta, usedBytes }.
+// Set only while a static page is rendered: { repo, meta, usedBytes, markupBytes }.
 let staticRender = null;
 const chatEnabled = () => config.chat.enabled && !staticRender;
+
+function countDiff(markup) {
+  if (staticRender) staticRender.markupBytes += Buffer.byteLength(markup);
+  return markup;
+}
 
 function fullViewBox(file) {
   if (!staticRender) return '<div class="fullview"></div>';
   const content = fileContentFor({ repo: staticRender.repo, meta: staticRender.meta, file });
   const bytes = content == null ? 0 : Buffer.byteLength(content);
-  const { embedMaxKbPerFile, embedMaxKbTotal } = config.static;
-  const tooLarge = content != null && (bytes > embedMaxKbPerFile * 1024 || staticRender.usedBytes + bytes > embedMaxKbTotal * 1024);
-  if (!tooLarge) staticRender.usedBytes += bytes;
-  const inner = tooLarge ? `<p class="note">${t('full.tooLarge', { kb: Math.ceil(bytes / 1024) })}</p>` : renderFullFile({ meta: staticRender.meta, file, content });
+  const { embedMaxKbPerFile, embedMaxKbTotal, embedMaxKbPage } = config.static;
+  const tooLargeNote = () => `<p class="note">${t('full.tooLarge', { kb: Math.ceil(bytes / 1024) })}</p>`;
+  let inner;
+  if (content != null && (bytes > embedMaxKbPerFile * 1024 || staticRender.usedBytes + bytes > embedMaxKbTotal * 1024)) inner = tooLargeNote();
+  else {
+    inner = renderFullFile({ meta: staticRender.meta, file, content });
+    const markupBytes = Buffer.byteLength(inner);
+    if (content != null && staticRender.markupBytes + markupBytes > embedMaxKbPage * 1024) inner = tooLargeNote();
+    else { staticRender.usedBytes += bytes; staticRender.markupBytes += markupBytes; }
+  }
   return `<div class="fullview" data-loaded="1">${inner}</div>`;
 }
 
@@ -331,7 +342,7 @@ function renderFile(file, info, storageKey) {
   <summary><label class="tick" onclick="event.stopPropagation()"><input type="checkbox" data-k="${esc(storageKey + ':' + file.path)}" aria-label="${t('file.read')}"></label>
     <span class="fmain"><span class="path"><span class="dir">${esc(dir)}</span><b>${esc(name)}</b></span>${what}</span>
     <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b>${spec ? ` <i>${t('file.tagTest')}</i>` : ''}</span></summary>
-  ${look}${spec ? renderSpecSummary(file) : ''}${tools}<div class="dv">${renderDiff(file)}</div>${fullViewBox(file)}</details>`;
+  ${look}${spec ? renderSpecSummary(file) : ''}${tools}<div class="dv">${countDiff(renderDiff(file))}</div>${fullViewBox(file)}</details>`;
 }
 
 // ---- review guide: reading order, checks, auto-laid-out diagram ----
@@ -420,7 +431,7 @@ function renderGuide(guide) {
 }
 
 export function renderReview(data, pr, options = {}) {
-  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
+  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0, markupBytes: 0 } : null;
   try { return renderReviewPage(data, pr); } finally { staticRender = null; }
 }
 

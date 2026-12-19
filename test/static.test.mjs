@@ -59,6 +59,12 @@ test('the total cap stops embedding files', () => {
   assert.ok(html.includes(escapeHtml(english['full.tooLarge'].split('{kb}')[1].trim())));
 });
 
+test('the page budget stops embedding full-file markup', () => {
+  const html = render({ static: { embedMaxKbPage: 0 } }, { static: true });
+  assert.ok(!embeddedBoxes(html).some((box) => box.includes('<table class="full">')));
+  assert.ok(html.includes(escapeHtml(english['full.tooLarge'].split('{kb}')[1].trim())));
+});
+
 test('a file deleted in the PR renders the deleted note', () => {
   const html = render({}, { static: true });
   assert.ok(embeddedBoxes(html).some((box) => box.includes(english['full.deleted'])));

@@ -50,7 +50,7 @@ test('L2: the total cap accumulates across files', () => {
 test('L2: a partial static config keeps the other default', () => {
   const projectDir = makeTempDir();
   fs.writeFileSync(path.join(projectDir, 'realizepr.config.json'), JSON.stringify({ static: { embedMaxKbTotal: 2 } }));
-  assert.deepEqual(loadConfig(projectDir).static, { embedMaxKbPerFile: 200, embedMaxKbTotal: 2 });
+  assert.deepEqual(loadConfig(projectDir).static, { embedMaxKbPerFile: 200, embedMaxKbTotal: 2, embedMaxKbPage: 5120 });
 });
 
 function writePackage(projectDir, name, exportsField) {

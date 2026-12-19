@@ -38,7 +38,7 @@ export function allowRepoPath(projectDir, repoDir) {
 
 export function listPublishedFiles(rootDir = repoRoot) {
   const output = execFileSync('git', ['-C', rootDir, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' });
-  return output.split('\n').filter(Boolean).filter((file) => fs.existsSync(path.join(rootDir, file)));
+  return output.split('\n').filter(Boolean).filter((file) => fs.statSync(path.join(rootDir, file), { throwIfNoEntry: false })?.isFile());
 }
 
 // Owner-only identifiers that must never be published; the list file is not tracked by git.
