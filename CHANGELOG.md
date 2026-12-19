@@ -15,6 +15,11 @@ RealizePR follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1-rc.1]
+
+### Added
+- Release foundation: CI on Linux and macOS, actions pinned to commit SHAs, tag-triggered npm publish with provenance, and a 200-file performance report. This prerelease verifies the publish pipeline and is published under the `next` dist-tag.
+
 ## [0.1.0]
 
 ### Added
