@@ -24,7 +24,7 @@ test('defaults: the last 30 days and at most 500 PRs; --since and --limit change
 });
 
 test('a wrong --since or --limit is an error with exit code 2 that names the option', () => {
-  for (const [args, pattern] of [[['--since', 'yesterday'], /--since/], [['--since', '2026-13-40'], /--since/], [['--since'], /--since/], [['--limit', '0'], /--limit/], [['--limit', 'many'], /--limit/], [['--limit', '1.5'], /--limit/]]) {
+  for (const [args, pattern] of [[['--since', 'yesterday'], /--since/], [['--since', '2026-13-40'], /--since/], [['--since'], /--since/], [['--limit', '0'], /--limit/], [['--limit', 'many'], /--limit/], [['--limit', '1.5'], /--limit/], [['--since', '2026-02-30'], /--since/], [['--since', '2026-04-31'], /--since/]]) {
     assert.throws(() => parseStatsArgs(args), (error) => error instanceof OpenError && error.exitCode === 2 && pattern.test(error.message), args.join(' '));
   }
 });
@@ -34,6 +34,9 @@ test('a PR has a page when it changes a *.json file directly in the data folder'
   assert.equal(hasPage(page(1).files, config), true);
   assert.equal(hasPage([{ path: '.realizepr/data/notes.txt' }, { path: '.realizepr/data/sub/x.json' }, { path: 'data/x.json' }], config), false);
   assert.equal(hasPage(undefined, config), false);
+  assert.equal(hasPage([{ path: '.realizepr/data/a.json.bak' }, { path: '.realizepr/data/a.jsonl' }], config), false);
+  assert.equal(hasPage([null, {}, { path: 42 }, { path: ['.realizepr/data/a.json'] }, undefined], config), false);
+  assert.equal(hasPage([null, { path: 42 }, { path: '.realizepr/data/a.json' }], config), true);
   assert.equal(hasPage([{ path: 'x.json' }], { projectRoot: '/work/app', dataDir: '/work/app' }), true);
 });
 
@@ -133,6 +136,16 @@ test('without gh the command stops and says where to get it', () => {
   const result = runHub(['stats'], { cwd: dir, env: { PATH: makeTempDir('realizepr-empty-bin-') } });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /cli\.github\.com/);
+});
+
+test('the command prints in the language of the project config', () => {
+  const { dir, env } = project([page(1), plain(2)]);
+  fs.writeFileSync(path.join(dir, 'realizepr.config.json'), '{ "language": "vi" }\n');
+  const result = runHub(['stats'], { cwd: dir, env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Số pull request: 2/);
+  assert.match(result.stdout, /Tỉ lệ có trang review: 50%/);
+  assert.doesNotMatch(result.stdout, /Pull requests: 2/);
 });
 
 test('with a gh that is not logged in the command stops and says how to log in', () => {

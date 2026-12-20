@@ -6,41 +6,54 @@ import path from 'node:path';
 import { repoRoot } from './helpers.mjs';
 
 // modules that may open a socket: the local server and the port probe, nothing else
-const SOCKET_MODULES = { 'node:http': ['server.mjs', 'bin/hub'], 'node:net': ['bin/hub'] };
-const FORBIDDEN_MODULES = ['node:https', 'node:http2', 'node:dgram', 'node:dns', 'node:tls', 'node:worker_threads', 'http', 'https', 'net', 'dgram', 'dns', 'tls'];
+const SOCKET_MODULES = { http: ['server.mjs', 'bin/hub'], net: ['bin/hub'] };
+// modules that reach the network or other processes by other ways; `node:` and subpaths (dns/promises) are normalized first
+const FORBIDDEN_MODULES = ['https', 'http2', 'dgram', 'dns', 'tls', 'worker_threads', 'cluster', 'inspector', 'repl', 'vm'];
 const FORBIDDEN_CALLS = [/\bXMLHttpRequest\b/, /\bnew\s+WebSocket\b/, /\bsendBeacon\b/, /\b(?:http|https)\.(?:request|get)\(/, /\bnet\.(?:connect|createConnection)\(/];
 // commands the tool starts by name; others must be the configured chat command, the browser opener or this program
 const COMMANDS = ['gh', 'git'];
-const VARIABLE_COMMANDS = { 'src.mjs': ['command'], 'open.mjs': ['command'], 'bin/hub': ['command', 'process.execPath'] };
+const VARIABLE_COMMANDS = { 'src.mjs': ['command'], 'open.mjs': ['command'], 'bin/hub': ['command', 'process.execPath'], 'scripts/perf-spike.mjs': ['process.execPath'] };
+// the local server: a path on this origin, or 127.0.0.1 with a port and then a slash (no userinfo, no other host)
+const LOCAL_FETCH = /^(?:['"`]\/(?!\/)|`http:\/\/127\.0\.0\.1:(?:\d+|\$\{\w+\})\/)/;
 
-export function sourceFiles(root = repoRoot) {
-  const files = fs.readdirSync(root).filter((name) => /\.(mjs|client\.js)$/.test(name));
-  return [...files, 'bin/hub'];
+const SKIP = new Set(['test', 'node_modules', '.git', 'docs']);
+// every script the package or its CI can run: .mjs/.js files at any depth, plus bin/hub
+export function sourceFiles(root = repoRoot, dir = '') {
+  const found = [];
+  for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    const relative = dir ? `${dir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) { if (!SKIP.has(entry.name) && !(dir === '' && entry.name.startsWith('.'))) found.push(...sourceFiles(root, relative)); }
+    else if (/\.(mjs|js|cjs)$/.test(entry.name)) found.push(relative);
+  }
+  return dir === '' ? [...found, 'bin/hub'] : found;
 }
 
 // the problems in one file's text; `file` is its path inside the package
 export function auditSource(file, text) {
   const problems = [];
-  for (const match of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
-    const module = match[1];
-    if (FORBIDDEN_MODULES.includes(module)) problems.push(`${file}: imports ${module}`);
-    if (SOCKET_MODULES[module] && !SOCKET_MODULES[module].includes(file)) problems.push(`${file}: imports ${module}, which only ${SOCKET_MODULES[module].join(' and ')} may use`);
+  for (const match of text.matchAll(/(?:from|import|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+    const module = match[1].replace(/^node:/, '');
+    const base = module.split('/')[0];
+    if (FORBIDDEN_MODULES.includes(base)) problems.push(`${file}: imports ${match[1]}`);
+    if (SOCKET_MODULES[base] && !SOCKET_MODULES[base].includes(file)) problems.push(`${file}: imports ${match[1]}, which only ${SOCKET_MODULES[base].join(' and ')} may use`);
   }
   for (const pattern of FORBIDDEN_CALLS) if (pattern.test(text)) problems.push(`${file}: uses ${pattern.source}`);
-  // fetch: only the local server, by a relative path or 127.0.0.1; a method called fetch (plugin sources) is not a network call
+  // fetch: only the local server; a method called fetch (plugin sources) is not a network call
   for (const match of text.matchAll(/(?<![\w$.])fetch\(\s*(.{0,40})/g)) {
-    const argument = match[1];
-    if (!/^(?:['"`]\/(?!\/)|`http:\/\/127\.0\.0\.1[:/])/.test(argument)) problems.push(`${file}: fetch(${argument.slice(0, 30)}...) is not a call to the local server`);
+    if (!LOCAL_FETCH.test(match[1])) problems.push(`${file}: fetch(${match[1].slice(0, 30)}...) is not a call to the local server`);
   }
-  for (const match of text.matchAll(/(?:globalThis|window)\.fetch\(/g)) problems.push(`${file}: ${match[0]} bypasses the fetch audit`);
-  for (const match of text.matchAll(/new\s+EventSource\(\s*(.{0,30})/g)) if (!/^['"]\//.test(match[1])) problems.push(`${file}: EventSource(${match[1]}...) is not the local server`);
-  // child processes: gh and git by name, or one of the known variable commands
+  for (const match of text.matchAll(/\b(?:globalThis|window|self|global)\s*(?:\.\s*fetch|\[\s*['"`]fetch)/g)) problems.push(`${file}: ${match[0]} bypasses the fetch audit`);
+  for (const match of text.matchAll(/=\s*fetch\b(?!\()/g)) problems.push(`${file}: fetch is aliased, so its calls cannot be audited`);
+  for (const match of text.matchAll(/new\s+EventSource\(\s*(.{0,30})/g)) if (!/^['"]\/(?!\/)/.test(match[1])) problems.push(`${file}: EventSource(${match[1]}...) is not the local server`);
+  // child processes: gh and git by name, or one of the known variable commands; a namespace import of child_process is refused
+  for (const match of text.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from\s+['"](?:node:)?child_process['"]/g)) problems.push(`${file}: imports child_process as ${match[1]}; import the functions by name so each call can be audited`);
   for (const match of text.matchAll(/(?<![\w$])(?:spawn|spawnSync|execFile|execFileSync|execSync|fork|(?<!\.)exec)\(\s*([^,)]+)/g)) {
     const argument = match[1].trim();
     const literal = /^['"`]([^'"`]+)['"`]$/.exec(argument);
     if (literal) { if (!COMMANDS.includes(literal[1])) problems.push(`${file}: starts "${literal[1]}", which is not one of ${COMMANDS.join(', ')}`); }
     else if (!(VARIABLE_COMMANDS[file] || []).includes(argument)) problems.push(`${file}: starts ${argument}, which is not a known command`);
   }
+  for (const match of text.matchAll(/(\w+)\.(?:exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\(/g)) if (/^(?:cp|child_process|childProcess|proc|child)$/.test(match[1])) problems.push(`${file}: ${match[0]} starts a command through a namespace`);
   for (const match of text.matchAll(/\.listen\(([^)]*)\)/g)) if (!match[1].includes("'127.0.0.1'")) problems.push(`${file}: listens on something other than 127.0.0.1`);
   return problems;
 }
@@ -52,7 +65,8 @@ test('NFR-013: the source of the tool reaches the network only through the allow
 
 test('NFR-013: the audit sees what it must (the files are scanned, and the known calls are found)', () => {
   const files = sourceFiles();
-  for (const file of ['src.mjs', 'server.mjs', 'open.mjs', 'chat.client.js', 'bin/hub', 'stats.mjs']) assert.ok(files.includes(file), file);
+  for (const file of ['src.mjs', 'server.mjs', 'open.mjs', 'chat.client.js', 'bin/hub', 'stats.mjs', 'scripts/check-dco.mjs']) assert.ok(files.includes(file), file);
+  assert.ok(!files.some((file) => file.startsWith('test/') || file.includes('node_modules')));
   const hub = fs.readFileSync(path.join(repoRoot, 'bin', 'hub'), 'utf8');
   assert.match(hub, /execFileSync\('gh'/);
 });
@@ -69,7 +83,20 @@ test('NFR-013: a new network call is caught and the file is named', () => {
     ["https.request(options)", /https|request/],
     ["spawn('curl', ['https://x'])", /starts "curl"/],
     ["execFileSync(tool, [])", /starts tool/],
-    ["const out = child_process.execSync(cmd)", /starts cmd/],
+    ["const out = child_process.execSync(cmd)", /through a namespace|starts cmd/],
+    ["import * as cp from 'node:child_process'; cp.exec(cmd)", /imports child_process as cp/],
+    ["import cp from 'child_process'", /imports child_process as cp/],
+    ["import dns from 'node:dns/promises'", /imports node:dns\/promises/],
+    ["import { Worker } from 'worker_threads'", /imports worker_threads/],
+    ["const d = await import('node:dns')", /imports node:dns/],
+    ["new EventSource('//evil.example/stream')", /EventSource/],
+    ["fetch('//evil.example/x')", /fetch\(/],
+    ["fetch(`http://127.0.0.1:80@evil.example/x`)", /fetch\(/],
+    ["fetch(`http://127.0.0.1@evil.example/x`)", /fetch\(/],
+    ["self.fetch('/a')", /bypasses/],
+    ["globalThis['fetch']('/a')", /bypasses/],
+    ["window[\"fetch\"]('/a')", /bypasses/],
+    ["const f = fetch; f('https://x')", /aliased/],
     ["new EventSource('https://x/stream')", /EventSource/],
     ["server.listen(port)", /listens on something other than 127\.0\.0\.1/],
     ["navigator.sendBeacon('/x')", /sendBeacon/],

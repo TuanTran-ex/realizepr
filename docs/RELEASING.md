@@ -18,7 +18,7 @@ Do these before the release steps below. Each item says how to check it.
 - [ ] `npm test` is green on Linux and macOS (the `test` job of the `ci` workflow on the release commit).
 - [ ] `docs/TESTING.md` lists every Must requirement and `test/coverage.test.mjs` passes.
 - [ ] `test/network-audit.test.mjs` passes and `docs/PRIVACY.md` still lists the four network paths.
-- [ ] Every action in `.github/workflows/*.yml` and in `templates/` is pinned by commit SHA (`test/workflows.test.mjs` checks this), and the workflows ask only for `contents: read` and `pull-requests: write` (publish also `id-token: write`).
+- [ ] Every action in `.github/workflows/*.yml` and in `ci/templates/*.yml` is pinned by commit SHA (`test/workflows.test.mjs` checks this). Permissions: `ci.yml` asks for `contents: read` (its DCO job also `pull-requests: read`); the `artifact` and `cloudflare` templates ask for `contents: read` and `pull-requests: write`; the `pages` template asks for `contents: write` (it pushes the `gh-pages` branch) and `pull-requests: write`; `publish.yml` also asks for `id-token: write`. Check that nothing asks for more.
 - [ ] A release candidate was published from CI and the npm page shows the provenance badge (see the one-time setup above).
 - [ ] The browser check below is filled in for this release.
 - [ ] The Windows through WSL trial is recorded in the README support table.
