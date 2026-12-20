@@ -8,7 +8,7 @@ import { init, parseDiff, renderReview, staleness } from '../src.mjs';
 import { repoRoot, runHub, makeTempDir } from './helpers.mjs';
 
 const projectDir = makeTempDir('realizepr-page-');
-runHub(['init'], { cwd: projectDir });
+runHub(['init', '--config-only'], { cwd: projectDir });
 init(projectDir);
 
 const addFile = (filePath, lines) => `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\n--- /dev/null\n+++ b/${filePath}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}\n`;

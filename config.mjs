@@ -23,8 +23,9 @@ export const DEFAULTS = {
   plugins: [],
   // Static pages (CI, export): how much full-file content may be embedded.
   static: { embedMaxKbPerFile: 200, embedMaxKbTotal: 1500 },
-  // CI: comment on a pull request that has no review data file. The page itself is always optional.
-  ci: { remindMissing: true },
+  // CI: comment on a pull request that has no review data file. The page itself is optional unless requirePage is true
+  // (FR-031): then the check is red until the page exists. CI reads it from the base branch.
+  ci: { remindMissing: true, requirePage: false },
   // Claude Code hook: commands that open a pull request. Add your team's own PR script here.
   agent: { prCommands: ['gh pr create'] },
   // The background server started by `up` stops itself after this many minutes without a request (FR-028).
@@ -70,6 +71,7 @@ export function loadConfig(startDir = process.cwd()) {
   const projectRoot = file ? path.dirname(file) : path.resolve(startDir);
   const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) }, server: { ...DEFAULTS.server, ...(user.server || {}) } };
   // a wrong type, an unknown key or a bad weight stops here and names the field
+  if (typeof merged.ci.requirePage !== 'boolean') throw new Error('ci.requirePage must be true or false');
   if (user.priority !== undefined && (user.priority === null || typeof user.priority !== 'object' || Array.isArray(user.priority))) throw new Error('priority must be an object like { "weights": { ... } }');
   for (const key of Object.keys(user.priority || {})) if (key !== 'weights') throw new Error(`priority.${key} is not a setting (use priority.weights)`);
   merged.priority = { weights: resolveWeights(user.priority?.weights) };

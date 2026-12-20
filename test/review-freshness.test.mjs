@@ -10,7 +10,7 @@ import { runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.m
 function makeProject() {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir('realizepr-fresh-');
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   return { projectDir, dataDir: path.join(projectDir, '.realizepr', 'data') };

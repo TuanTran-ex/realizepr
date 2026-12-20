@@ -8,22 +8,26 @@ import { fileURLToPath } from 'node:url';
 import { loadPlugins } from '../plugins.mjs';
 import { OpenError, resolveRepo, fetchReviewFile, openBrowser } from '../open.mjs';
 import { runningServer, readState, isAlive } from '../server-state.mjs';
-import { ensureLocalIgnored } from '../chat.mjs';
 import { isAllowedOrigin, isAllowedHost } from '../server-guard.mjs';
-import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing, PUBLIC_PUBLISHERS, detectVisibility, publisherBlockReason } from '../ci.mjs';
-import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
-import { CONFIG_NAME, LEGACY_CONFIG_NAME, loadConfig } from '../config.mjs';
+import { buildCommentBody, upsertComment, listPublishers, runCiMissing, PUBLIC_PUBLISHERS, detectVisibility, publisherBlockReason } from '../ci.mjs';
+import { agentHookOutput, parseAgentList, AGENT_TOOLS, isIgnored } from '../agent.mjs';
+import { planInstall, planUninstall, describeChanges, translator, ghState, applyChanges, willWrite, isGitRepository, askConfirmation } from '../installer.mjs';
+import { CONFIG_NAME } from '../config.mjs';
 
 const TOOL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = `RealizePR - understand a pull request before you approve it
 
 Usage: realizepr <command> [args]
 
-  init [--language <code>]          create ${CONFIG_NAME} and the data folders in the current directory
-  init --ci [--publisher <name>]    also install the GitHub Actions workflow (artifact is the default)
+  init [--yes] [--language <code>]  install everything: ${CONFIG_NAME}, the CI workflow and the agent files; shows the file
+                                    list and asks once (--yes skips the question); run it again to update
+  init --ci [--publisher <name>]    only the CI part (artifact is the default publisher)
                                     cloudflare/pages on a private repo need --confirm-public
-  init --agent                      also install the agent skill, AGENTS.md block and hooks for every supported tool
+  init --agent                      only the agent part: skill, AGENTS.md block and hooks for every supported tool
   init --agents <list>              the same for some tools only: claude,codex,copilot,antigravity
+  init --config-only                only the config and the local folders (no workflow, no hook, no question)
+  uninstall [--ci|--agent] [--yes]  list and remove the workflow, agent files, hooks and AGENTS.md block; your config and
+                                    review data stay; --remove-edited also removes files you edited
   doctor                            check Node, gh, the chat command and the config
   scaffold <owner/repo> <pr>        print the changed files and create a stub data file
   scaffold <name> <n> --base <ref>  same, from a local git clone (no GitHub): base...head, optional --head, --path
@@ -47,8 +51,8 @@ const runGh = (ghArgs) => execFileSync('gh', ghArgs, { encoding: 'utf8', stdio: 
 
 // Commands that must never fail run before the renderer loads: a broken config or plugin cannot stop them.
 if (process.argv[2] === 'ci-missing') {
-  runCiMissing({ env: process.env, cwd: process.cwd(), runGh, log: (line) => console.log(line) });
-  process.exit(0);
+  const { required } = runCiMissing({ env: process.env, cwd: process.cwd(), runGh, log: (line) => console.log(line) });
+  process.exit(required ? 1 : 0);
 }
 
 if (process.argv[2] === 'agent-hook') {
@@ -84,62 +88,87 @@ function doctor() {
   console.log(lines.join('\n')); process.exit(bad ? 1 : 0);
 }
 
-function addCiWorkflow(publisher, { printSnippet, confirmPublic, visibility: knownVisibility }) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
-  const visibility = knownVisibility ?? (PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public');
-  const blocked = publisherBlockReason({ publisher, visibility, confirmedPublic: confirmPublic });
-  if (blocked) fail(blocked, 2);
-  const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version, warnPublic: PUBLIC_PUBLISHERS.includes(publisher) && visibility !== 'public' });
-  ok(`Installed ${path.relative(process.cwd(), workflowFile)} (publisher: ${publisher}).`);
-  if (printSnippet) ok(`\nAdd this to the project's AGENTS.md so agents publish review pages through CI:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then commit that file to the PR branch and push. CI posts the page link on the PR.`);
-}
-
-function addAgentFiles(tools) {
+// The default `init` installs everything: config, the CI workflow and the agent files (FR-016). `--ci` or `--agent` choose
+// one part; `--config-only` writes only the config and the local folders (nothing that runs, so it needs no confirmation).
+async function init(options) {
   const projectRoot = process.cwd();
-  const { written, kept, problems, ignored, hasHooks } = installAgentFiles({ projectRoot, toolRoot: TOOL_ROOT, dataDir: loadConfig(projectRoot).dataDir, tools });
-  ok(written.length ? `Agent files written: ${written.join(', ')}.` : 'Agent files are already in place.');
-  for (const file of kept) ok(`Kept your edited ${file} (delete it and run again for the current version).`);
-  for (const file of ignored) ok(`Warning: ignored by git, so teammates will not get it: ${file}`);
-  if (written.length) ok(`Commit these files.${hasHooks ? ' The hooks run on the machine of anyone who uses these tools in this repository.' : ''}`);
-  if (tools.includes('codex')) ok('Codex: each user has to review and trust the hook once with /hooks.');
-  if (tools.includes('antigravity')) ok('Antigravity gets the skill and AGENTS.md only: no automatic reminder.');
-  if (problems.length) fail(problems.join('\n'));
-}
-
-function addExtras(options) {
-  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent, confirmPublic: options.confirmPublic, visibility: options.visibility });
-  if (options.agent) addAgentFiles(options.tools);
-}
-
-function init(options) {
+  const language = options.language || config.language || 'en';
+  const t = translator({ toolRoot: TOOL_ROOT, projectRoot, language });
   if (options.agentList !== undefined) {
     const parsed = parseAgentList(options.agentList);
     if (parsed.error) fail(parsed.error, 2);
     Object.assign(options, { agent: true, tools: parsed.tools });
   } else options.tools = AGENT_TOOLS;
-  const language = options.language || 'en';
-  const file = path.join(process.cwd(), CONFIG_NAME);
-  const wantsExtras = options.ci || options.agent;
+  const chosen = options.ci || options.agent;
+  const parts = options.configOnly ? { ci: false, agent: false } : { ci: chosen ? options.ci : true, agent: chosen ? options.agent : true };
   const publisher = options.publisher || 'artifact';
-  if (options.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
+  if (parts.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
   // a blocked publisher stops here, before anything is written (FR-023)
-  if (options.ci) {
-    options.visibility = PUBLIC_PUBLISHERS.includes(publisher) ? detectVisibility(runGh) : 'public';
-    const blocked = publisherBlockReason({ publisher, visibility: options.visibility, confirmedPublic: options.confirmPublic });
+  let visibility = 'public';
+  if (parts.ci && PUBLIC_PUBLISHERS.includes(publisher)) {
+    visibility = detectVisibility(runGh);
+    const blocked = publisherBlockReason({ publisher, visibility, confirmedPublic: options.confirmPublic });
     if (blocked) fail(blocked, 2);
   }
-  // an existing config, under either name, is kept: a new file must not shadow the legacy one
-  if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) { if (fs.existsSync(path.join(process.cwd(), '.realizepr'))) ensureLocalIgnored({ projectRoot: process.cwd() }); return addExtras(options); }
-  if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);
-  const settings = { language, defaultRepo: null, dataDir: '.realizepr/data', outDir: '.realizepr/site', cacheDir: '.realizepr/cache', port: 4173, chat: { enabled: true, command: 'claude', model: 'haiku' } };
-  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-  fs.mkdirSync(path.join(process.cwd(), '.realizepr', 'data'), { recursive: true });
-  ensureLocalIgnored({ projectRoot: process.cwd() });
-  fs.copyFileSync(path.join(TOOL_ROOT, 'examples', 'example-pr.json'), path.join(process.cwd(), '.realizepr', 'example-pr.json'));
-  ok(`Created ${CONFIG_NAME} and .realizepr/ (data/, example-pr.json, .gitignore).`);
-  ok(`Language: ${language}${language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`)) ? ` (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it)` : ''}.`);
-  if (wantsExtras) return addExtras(options);
-  ok(`\nAdd this to the project's AGENTS.md so agents create review pages:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then \`realizepr up\` and give the user the page link.`);
+  // nothing is written outside a git repository (FR-017); the config-only mode installs nothing that runs
+  if (!options.configOnly && !isGitRepository(projectRoot)) fail(t('install.notGit'), 2);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
+  const plan = planInstall({ projectRoot, toolRoot: TOOL_ROOT, parts, publisher, tools: options.tools, language, packageName: manifest.name, version: manifest.version, warnPublic: parts.ci && PUBLIC_PUBLISHERS.includes(publisher) && visibility !== 'public' });
+  const pending = willWrite(plan.changes);
+  const lines = describeChanges(plan.changes, t);
+  if (!pending.length) {
+    if (!plan.problems.length && !plan.changes.some((change) => change.status === 'kept')) ok(t('install.upToDate'));
+    if (lines.length) ok(lines.join('\n'));
+    if (plan.problems.length) fail(plan.problems.join('\n'));
+    return;
+  }
+  ok(`${t('install.title')}\n${lines.join('\n')}`);
+  for (const problem of plan.problems) ok(`  !        ${problem}`);
+  if (plan.hasHooks || parts.ci) ok(`\n${t('install.hookNote')}`);
+  if (!options.yes && !options.configOnly) {
+    const answer = await askConfirmation(t('install.confirm'));
+    if (!answer.given) fail(`${t('install.noAnswer')}\n${t('install.unchanged')}`);
+    if (!answer.yes) { ok(t('install.unchanged')); return; }
+  }
+  applyChanges(projectRoot, plan.changes, { dataDir: plan.dataDir });
+  ok(`\n${t('install.done', { count: pending.length })}`);
+  if (language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`))) ok(`Language: ${language} (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it).`);
+  if (options.configOnly) ok(`\n${t('install.snippetLocal')}`);
+  else if (parts.ci && !parts.agent) ok(`\n${t('install.agentsSnippet')}`);
+  if (pending.length && parts.agent && plan.hasHooks) ok(t('install.commit'));
+  for (const file of plan.changes.filter((change) => change.status === 'kept').map((change) => change.file)) ok(`Kept your edited ${file} (delete it and run again for the current version).`);
+  for (const file of plan.installed.filter((candidate) => isIgnored(projectRoot, candidate))) ok(`Warning: ignored by git, so teammates will not get it: ${file}`);
+  if (parts.agent && options.tools.includes('codex')) ok('Codex: each user has to review and trust the hook once with /hooks.');
+  if (parts.agent && options.tools.includes('antigravity')) ok('Antigravity gets the skill and AGENTS.md only: no automatic reminder.');
+  const gh = ghState();
+  if (!options.configOnly && gh !== 'ok') ok(`\n${t(gh === 'missing' ? 'install.gh.missing' : 'install.gh.login')}`);
+  ok(`\n${t('install.privacy')}`);
+  if (plan.problems.length) fail(plan.problems.join('\n'));
+}
+
+// `uninstall` lists what it removes, asks once and removes only that (FR-020). The config and your review data stay.
+async function uninstall(options) {
+  const projectRoot = process.cwd();
+  const t = translator({ toolRoot: TOOL_ROOT, projectRoot, language: config.language || 'en' });
+  if (!isGitRepository(projectRoot)) fail(t('install.notGit'), 2);
+  const chosen = options.ci || options.agent;
+  const parts = { ci: chosen ? options.ci : true, agent: chosen ? options.agent : true };
+  const plan = planUninstall({ projectRoot, toolRoot: TOOL_ROOT, parts, removeEdited: options.removeEdited });
+  if (plan.problems.length) fail(plan.problems.join('\n'));
+  for (const part of plan.notInstalled) ok(t('uninstall.notInstalled', { part: t(`install.part.${part}`) }));
+  const pending = willWrite(plan.changes);
+  if (!plan.changes.length) { ok(t('uninstall.nothing')); return; }
+  ok(`${t('uninstall.title')}\n${describeChanges(plan.changes, t).join('\n')}`);
+  ok(`\n${t('uninstall.stays')}`);
+  if (!pending.length) { ok(t('install.unchanged')); return; }
+  if (!options.yes) {
+    const answer = await askConfirmation(t('uninstall.confirm'));
+    if (!answer.given) fail(`${t('install.noAnswer')}\n${t('install.unchanged')}`);
+    if (!answer.yes) { ok(t('install.unchanged')); return; }
+  }
+  applyChanges(projectRoot, plan.changes);
+  ok(`\n${t('uninstall.done', { count: pending.length })}`);
 }
 
 await loadPlugins(config, { parseDiff });
@@ -148,7 +177,8 @@ const [cmd, ...args] = process.argv.slice(2);
 const flagValue = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') ok(USAGE);
-else if (cmd === 'init') init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher'), confirmPublic: args.includes('--confirm-public') });
+else if (cmd === 'init') await init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher'), confirmPublic: args.includes('--confirm-public'), yes: args.includes('--yes'), configOnly: args.includes('--config-only') });
+else if (cmd === 'uninstall') await uninstall({ ci: args.includes('--ci'), agent: args.includes('--agent'), yes: args.includes('--yes'), removeEdited: args.includes('--remove-edited') });
 else if (cmd === 'doctor') doctor();
 else if (cmd === 'guide') ok(`${fs.readFileSync(path.join(TOOL_ROOT, 'AUTHORING.md'), 'utf8')}\nExample data file: ${path.join(TOOL_ROOT, 'examples', 'example-pr.json')}`);
 else if (cmd === 'up') {

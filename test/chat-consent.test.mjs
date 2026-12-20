@@ -7,7 +7,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chatGate, providers, recordDecision, ensureLocalIgnored, readLocal, IGNORED_LOCAL } from '../chat.mjs';
 import { init, askAbout, chatNotice } from '../src.mjs';
-import { repoRoot, listPublishedFiles, runHub, makeTempDir, makeLocalProject, withServe, httpGet, httpPost, acceptChat } from './helpers.mjs';
+import { repoRoot, listPublishedFiles, runHub, makeTempDir as makePlainDir, makeLocalProject, withServe, httpGet, httpPost, acceptChat } from './helpers.mjs';
+// an install needs a git repository (FR-017)
+const makeTempDir = (prefix) => { const dir = makePlainDir(prefix); execFileSync('git', ['init', '-q', dir]); return dir; };
 
 // a chat command that records that it ran and answers
 function fakeChat(projectDir, body = 'echo "the answer"') {
@@ -179,11 +181,11 @@ test('the local page carries the chat drawer with its consent panel', () => {
 
 test('init lists the local files in .realizepr/.gitignore, also in an older project', () => {
   const projectDir = makeTempDir('realizepr-ignore-');
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   const file = path.join(projectDir, '.realizepr', '.gitignore');
   for (const line of IGNORED_LOCAL) assert.ok(fs.readFileSync(file, 'utf8').split('\n').includes(line), line);
   fs.writeFileSync(file, 'site/\ncache/\n');
-  assert.equal(runHub(['init', '--ci'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--yes', '--ci'], { cwd: projectDir }).status, 0);
   for (const line of IGNORED_LOCAL) assert.ok(fs.readFileSync(file, 'utf8').split('\n').includes(line), `older project: ${line}`);
   assert.deepEqual(ensureLocalIgnored({ projectRoot: projectDir }), [], 'running it again adds nothing');
 });

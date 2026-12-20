@@ -62,7 +62,7 @@ export const freePort = () => new Promise((resolve) => { const probe = net.creat
 // a project that is a git repository with a review of base...head (no GitHub needed) and an optional config
 export function makeLocalProject(config = {}) {
   const projectDir = makeTempGitRepo();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   const configFile = path.join(projectDir, 'realizepr.config.json');
   fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf8')), ...config }));
   fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), JSON.stringify({ repo: 'demo', pr: 1, source: 'git', base: 'HEAD~1', head: 'HEAD', decisions: [] }));

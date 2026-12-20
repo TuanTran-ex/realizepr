@@ -14,7 +14,7 @@ function buildProject(configOverrides = {}) {
   fs.rmSync(path.join(repoDir, 'README.md'));
   execFileSync('git', ['-C', repoDir, 'commit', '-q', '-am', 'remove readme']);
   const projectDir = makeTempDir('realizepr-static-');
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   const configFile = path.join(projectDir, 'realizepr.config.json');
   fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf8')), ...configOverrides }));
   allowRepoPath(projectDir, repoDir);

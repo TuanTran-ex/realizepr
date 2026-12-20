@@ -17,7 +17,7 @@ const gitData = (overrides) => ({ repo: 'demo', pr: 1, source: 'git', base: 'HEA
 // a project that is itself a git repository with two commits
 function makeRepoProject() {
   const projectDir = makeTempGitRepo();
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   return projectDir;
 }
 
