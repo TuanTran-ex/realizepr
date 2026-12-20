@@ -198,7 +198,7 @@ test('FR-020: uninstall removes every file, hook and block of the tool and nothi
 test('FR-020: a settings file that held only our hook is removed with it, and so is an AGENTS.md that held only our block', () => {
   const dir = repo();
   runHub(['init', '--yes'], { cwd: dir });
-  runHub(['uninstall', '--yes'], { cwd: dir });
+  assert.equal(runHub(['uninstall', '--yes'], { cwd: dir }).status, 0);
   assert.ok(!fs.existsSync(path.join(dir, '.claude/settings.json')) && !fs.existsSync(path.join(dir, 'AGENTS.md')));
   assert.ok(!fs.existsSync(path.join(dir, '.claude/skills')) || fs.readdirSync(path.join(dir, '.claude/skills')).length === 0);
 });
@@ -220,9 +220,12 @@ test('FR-020: a part that is not installed is skipped and named', () => {
   const dir = repo();
   runHub(['init', '--ci', '--yes'], { cwd: dir });
   const result = runHub(['uninstall', '--yes'], { cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /agent files: not installed/);
   assert.ok(!tree(dir).includes(WORKFLOW));
-  assert.match(runHub(['uninstall', '--yes'], { cwd: dir }).stdout, /Nothing of realizepr is installed here/);
+  const again = runHub(['uninstall', '--yes'], { cwd: dir });
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /Nothing of realizepr is installed here/);
 });
 
 test('FR-020: --ci removes only the workflow', () => {
@@ -237,6 +240,7 @@ test('FR-020: a file you edited stays unless you ask for it with --remove-edited
   runHub(['init', '--yes'], { cwd: dir });
   write(dir, WORKFLOW, read(dir, WORKFLOW) + '# ours\n');
   const result = runHub(['uninstall', '--yes'], { cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /keep\s+\.github\/workflows\/realizepr\.yml\s+\(you edited it, so it stays\)/);
   assert.ok(tree(dir).includes(WORKFLOW));
   assert.equal(runHub(['uninstall', '--yes', '--remove-edited'], { cwd: dir }).status, 0);
@@ -309,6 +313,7 @@ test('FR-020: a workflow from before the markers is removed when it is the tool\
   assert.ok(!tree(dir).includes(WORKFLOW));
   write(dir, WORKFLOW, plain + '# ours\n');
   const kept = runHub(['uninstall', '--ci', '--yes'], { cwd: dir });
+  assert.equal(kept.status, 0, kept.stderr);
   assert.match(kept.stdout, /keep\s+\.github\/workflows\/realizepr\.yml/);
   assert.ok(tree(dir).includes(WORKFLOW));
 });
