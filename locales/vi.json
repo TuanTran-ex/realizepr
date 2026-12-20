@@ -199,5 +199,12 @@
   "uninstall.title": "realizepr sẽ gỡ:",
   "uninstall.stays": "Config, dữ liệu review và mọi thứ không có trong danh sách trên được giữ nguyên.",
   "uninstall.confirm": "Gỡ các file này?",
-  "uninstall.done": "Xong: đã gỡ hoặc dọn {count} file."
+  "uninstall.done": "Xong: đã gỡ hoặc dọn {count} file.",
+  "stats.noData": "Không có pull request nào từ {since}: không có dữ liệu.",
+  "stats.period": "Pull request tạo từ {since}",
+  "stats.total": "Số pull request: {n}",
+  "stats.withPage": "Có trang review: {n}",
+  "stats.ratio": "Tỉ lệ có trang review: {pct}%",
+  "stats.incomplete": "Kết quả chưa đầy đủ: đã chạm giới hạn {limit} pull request. Hãy thu hẹp kỳ bằng --since muộn hơn (hiện là {since}) hoặc tăng --limit.",
+  "stats.local": "Tính ngay trên máy này từ một truy vấn gh; không gửi gì đi đâu."
 }

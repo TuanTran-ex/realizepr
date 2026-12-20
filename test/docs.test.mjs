@@ -41,3 +41,17 @@ test('the docs explain setup for each agent tool and what is untested', () => {
   for (const part of ['--agents', '.agents/skills/', '.codex/hooks.json', '.github/hooks/realizepr.json', '/hooks', 'Antigravity', 'not tested']) assert.ok(adopting.includes(part), part);
   for (const part of ['Codex', 'Copilot', 'Antigravity']) assert.ok(read('README.md').includes(part), part);
 });
+
+test('NFR-004, NFR-008, NFR-013: README states support levels and privacy; the go-live checklist and 1.0 notes exist', () => {
+  for (const file of ['README.md', 'docs/vi/README.md']) {
+    const readme = read(file);
+    for (const part of ['WSL', 'macOS', 'Linux', 'best effort', 'PRIVACY.md', 'stats', 'open <pr>', 'uninstall']) assert.ok(readme.includes(part), `${file} lacks ${part}`);
+  }
+  const adopting = read('docs/ADOPTING.md');
+  assert.ok(adopting.includes('realizepr stats') && adopting.includes('WSL'));
+  const releasing = read('docs/RELEASING.md');
+  for (const part of ['Go-live checklist', 'commit SHA', 'provenance', 'contents: read', 'pull-requests: write', 'WSL']) assert.ok(releasing.includes(part), part);
+  const changelog = read('CHANGELOG.md');
+  const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'));
+  assert.ok(unreleased.includes('1.0 notes') && unreleased.includes('realizepr stats'));
+});

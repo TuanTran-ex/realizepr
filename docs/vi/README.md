@@ -37,6 +37,9 @@ Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này
 | `scaffold <name> <n> --base <ref> [--head <ref>] [--path <dir>]` | Tương tự cho một nhánh git trên máy, không cần GitHub. |
 | `check <owner/repo> <pr>` | Dựng một trang. Chỉ thoát mã 0 khi mọi file code đều có `what` và thuộc một quyết định. |
 | `build` / `serve [port]` / `up [port]` | Dựng mọi trang / dựng, theo dõi thay đổi và tự tải lại / chạy `serve` ở chế độ nền. |
+| `open <pr>` | Lấy file review và diff của PR qua `gh` (không checkout), dựng trang bằng cấu hình của bạn, chạy server local và mở trình duyệt. Dùng lại server của cùng dự án nếu đang chạy. |
+| `status` / `stop` | Hiện PID, cổng và thời điểm chạy của server nền của dự án này / dừng đúng server đó. |
+| `stats [--since <ngày>] [--limit <n>]` | Đếm PR của 30 ngày gần nhất (tối đa 500) và số PR có trang review, từ một truy vấn `gh`. In ngay trên máy bạn, không gửi gì đi. Báo "không có dữ liệu" khi không có PR, và "kết quả chưa đầy đủ" khi chạm giới hạn. |
 
 ## Cấu hình
 
@@ -80,7 +83,19 @@ Ngăn "Hỏi Claude" trên mỗi file chạy `chat.command` với `chat.args` (`
 
 ## Quyền riêng tư
 
+**Không có telemetry.** Công cụ chỉ ra mạng qua bốn đường: `gh`, lệnh AI bạn cấu hình (sau khi bạn đồng ý trên trang), các bước CI của chính bạn, và cài gói từ npm. Một test sẽ lỗi nếu mã thêm đường khác. Danh sách ở [docs/PRIVACY.md](../PRIVACY.md).
+
 Chỉ chạy realizepr trong repository bạn tin cậy: cấu hình của repository chọn các lệnh (`chat.command`, `plugins`) sẽ chạy trên máy bạn; xem [SECURITY.md](../../SECURITY.md). Server local chỉ lắng nghe trên 127.0.0.1. Server chỉ trả lời host local (hoặc host trong `allowedOrigins`), chỉ nhận yêu cầu chat từ các origin đó và chỉ cho PR có file dữ liệu. Diff được đọc qua `gh`; `scaffold`, `check`, `build` và `serve` không ghi gì lên GitHub. Workflow CI (tuỳ chọn) thì có: nó comment lên pull request và đăng trang theo cách đăng bạn chọn (xem [CI.md](CI.md)). Khi bật chat, diff và nội dung file được gửi tới dịch vụ mà `chat.command` kết nối.
+
+## Nền tảng được hỗ trợ và hỗ trợ cộng đồng
+
+| Nền tảng | Mức |
+|---|---|
+| Linux, Node 20+ | Hỗ trợ. Test chạy trong CI. |
+| macOS, Node 20+ | Hỗ trợ. Test chạy trong CI. |
+| Windows qua WSL | Thử nghiệm: chưa thử (kết quả thử sẽ ghi ở đây). Windows gốc không được hỗ trợ. |
+
+Hỗ trợ theo khả năng (best effort) từ cộng đồng: issue và pull request được đọc, không hứa thời gian trả lời. Xem [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Xem thêm
 
