@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveWeights } from './priority.mjs';
 
 export const TOOL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const CONFIG_NAME = 'realizepr.config.json';
@@ -28,6 +29,8 @@ export const DEFAULTS = {
   agent: { prCommands: ['gh pr create'] },
   // The background server started by `up` stops itself after this many minutes without a request (FR-028).
   server: { idleMinutes: 30 },
+  // Reading order of the files (FR-009): the weight of each signal, 0 turns it off. See docs/PRIORITY.md.
+  priority: { weights: {} },
   language: 'en',
   defaultRepo: null,
   testPattern: '(\\.spec\\.|\\.test\\.|__tests__|/test/|/tests/|_test\\.)',
@@ -66,6 +69,10 @@ export function loadConfig(startDir = process.cwd()) {
   }
   const projectRoot = file ? path.dirname(file) : path.resolve(startDir);
   const merged = { ...DEFAULTS, ...user, chat: { ...DEFAULTS.chat, ...(user.chat || {}) }, static: { ...DEFAULTS.static, ...(user.static || {}) }, ci: { ...DEFAULTS.ci, ...(user.ci || {}) }, agent: { ...DEFAULTS.agent, ...(user.agent || {}) }, server: { ...DEFAULTS.server, ...(user.server || {}) } };
+  // a wrong type, an unknown key or a bad weight stops here and names the field
+  if (user.priority !== undefined && (user.priority === null || typeof user.priority !== 'object' || Array.isArray(user.priority))) throw new Error('priority must be an object like { "weights": { ... } }');
+  for (const key of Object.keys(user.priority || {})) if (key !== 'weights') throw new Error(`priority.${key} is not a setting (use priority.weights)`);
+  merged.priority = { weights: resolveWeights(user.priority?.weights) };
   const resolveDir = (value) => path.resolve(projectRoot, value);
   return {
     ...merged,

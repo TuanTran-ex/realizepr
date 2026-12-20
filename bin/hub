@@ -59,7 +59,11 @@ if (process.argv[2] === 'agent-hook') {
   process.exit(0);
 }
 
-const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData, listDataFiles, dataPathOf } = await import('../src.mjs');
+// a config that cannot be read (bad JSON, a bad priority weight) stops with its message, not a stack trace
+let loaded;
+try { loaded = await import('../src.mjs'); }
+catch (error) { console.error(`realizepr: ${error.message.split('\n')[0]}`); process.exit(2); }
+const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData, listDataFiles, dataPathOf } = loaded;
 
 const ok = (text) => console.log(text);
 const fail = (text, code = 1) => { console.error(text); process.exit(code); };

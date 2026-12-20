@@ -41,7 +41,7 @@
             "items": {
               "anyOf": [
                 { "type": "string" },
-                { "type": "object", "required": ["match"], "properties": { "match": { "type": "string" }, "what": { "type": "string" }, "look": { "type": "string" } } }
+                { "type": "object", "required": ["match"], "properties": { "match": { "type": "string" }, "what": { "type": "string" }, "look": { "type": "string" }, "flag": { "type": "string" } } }
               ]
             }
           }

@@ -10,6 +10,8 @@ import { SCHEMA_VERSION, checkReviewFile, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
 import { chatGate, fullCommand, consentNotice } from './chat.mjs';
+import { scoreFiles, rankFiles, allScoresEqual, collectFlags } from './priority.mjs';
+import { createHash } from 'node:crypto';
 
 // Active config + strings. Re-run init() to switch project (the CLI calls it once at start).
 export let config, ROOT, DATA, OPENED, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
@@ -338,6 +340,8 @@ function fullViewBox(file) {
   return `<div class="fullview" data-loaded="1">${inner}</div>`;
 }
 
+const fileAnchor = (filePath) => `f-${createHash('sha1').update(filePath).digest('hex').slice(0, 10)}`;
+
 function renderFile(file, info, storageKey) {
   const spec = isTest(file.path);
   const slash = file.path.lastIndexOf('/');
@@ -345,7 +349,7 @@ function renderFile(file, info, storageKey) {
   const what = spec ? '' : info?.what ? `<span class="what">${esc(info.what)}</span>` : `<span class="what warn">${t('file.noWhat')}</span>`;
   const look = !spec && info?.look ? `<p class="look"><b>${t('file.look')}</b> ${esc(info.look)}</p>` : '';
   const tools = `<div class="ftools">${spec ? `<button class="specbtn">${t('btn.fullDiff')}</button>` : ''}<button class="fvbtn" data-path="${esc(file.path)}">${t('btn.fullFile')}</button>${chatEnabled() ? `<button class="askbtn" data-path="${esc(file.path)}">${t('btn.ask')}</button>` : ''}</div>`;
-  return `<details class="file" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
+  return `<details class="file" id="${fileAnchor(file.path)}" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
   <summary><label class="tick" onclick="event.stopPropagation()"><input type="checkbox" data-k="${esc(storageKey + ':' + file.path)}" aria-label="${t('file.read')}"></label>
     <span class="fmain"><span class="path"><span class="dir">${esc(dir)}</span><b>${esc(name)}</b></span>${what}</span>
     <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b>${spec ? ` <i>${t('file.tagTest')}</i>` : ''}</span></summary>
@@ -457,6 +461,15 @@ export function staleness({ headCommittedAt, reviewCommittedAt, unmentioned }) {
   return { stale: newerCommit || unmentioned.length > 0, newerCommit, unmentioned };
 }
 
+function renderReadFirst(scored) {
+  if (!scored.length) return '';
+  const alike = scored.length > 1 && allScoresEqual(scored);
+  const reasonText = (reason) => t(reason.key, reason.vars);
+  const items = scored.map((entry) => `<li${entry.flagged && !alike ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
+  return `<section class="card readfirst" id="readfirst"><header>${alike ? '' : `<span class="tag">${t('prio.tag')}</span>`}<h2>${t('prio.title')}</h2></header>
+    <p class="sub">${alike ? t('prio.same') : t('prio.sub')}</p><${alike ? 'ul' : 'ol'} class="prio">${items}</${alike ? 'ul' : 'ol'}></section>`;
+}
+
 export function renderReview(data, pr, options = {}) {
   staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
   try { return renderReviewPage(data, pr, options); } finally { staticRender = null; }
@@ -502,7 +515,12 @@ function renderReviewPage(data, pr, options = {}) {
   const restHtml = rest.length ? `<section class="card" data-ungrouped="1"><header><span class="tag">${t('rest.tag')}</span><h2>${t('rest.title', { n: rest.length })}</h2></header>
     <p class="sub">${t('rest.sub')}</p><div class="files">${rest.map((file) => renderFile(file, { what: notes[file.path] }, key)).join('')}</div></section>` : '';
   const skipHtml = skipFiles.length ? `<details class="card skip"><summary><h2 style="display:inline">${t('skip.title', { n: skipFiles.length })}</h2></summary>
-    ${skipFiles.map((file) => `<p><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
+    ${skipFiles.map((file) => `<p id="${fileAnchor(file.path)}"><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
+
+  // FR-006..FR-008: every file scored by rule, listed highest first with the reason for each
+  const flags = collectFlags(data.decisions, pr.files.map((file) => file.path), (filePath, pattern) => matches(filePath, [pattern]));
+  const scored = rankFiles(scoreFiles({ files: pr.files, weights: config.priority.weights, flags, testRe: TEST_RE }));
+  const readFirstHtml = renderReadFirst(scored);
 
   const total = (data.decisions || []).length;
   const graphFiles = pr.files.filter((file) => !isTest(file.path) && !skipFiles.includes(file));
@@ -538,7 +556,7 @@ function renderReviewPage(data, pr, options = {}) {
     <div class="seg"><button id="mode" aria-pressed="false" title="${t('bar.splitTitle')}">${t('bar.split')}</button><button id="wrap" aria-pressed="false" title="${t('bar.wrapTitle')}">${t('bar.wrap')}</button></div>
     <div class="seg"><button id="expand" title="${t('bar.expandTitle')}">${t('bar.expand')}</button><button id="fold">${t('bar.fold')}</button></div>
     ${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('bar.prLink', { pr: esc(data.pr) })}</a>` : ''}<button class="primary" id="copy">${t('bar.copy')}</button></div></div>
-  ${decisionsHtml}${restHtml}${skipHtml}
+  ${readFirstHtml}${decisionsHtml}${restHtml}${skipHtml}
   </div>
   <div id="tab-graph" hidden>${graph.html}</div>
 </div>
@@ -552,6 +570,7 @@ ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
 <script>window.__I18N__=${JSON.stringify(CLIENT_STRINGS).replace(/</g, '\\u003c')};window.T=(key,vars)=>{let text=window.__I18N__[key]??key;if(typeof text!=='string')return text;for(const name in vars)text=text.split('{'+name+'}').join(vars[name]);return text};</script>
 <script>window.__REVIEW__=${JSON.stringify({ key, total, titles: (data.decisions || []).map((d) => d.title), pr: data.pr, repo: data.repo, sha: pr.meta.headRefOid }).replace(/</g, '\\u003c')};</script>
 <script>${CLIENT_JS}</script>
+<script>${OPEN_HASH_JS}</script>
 <script>${CHAT_JS}</script>
 <script>window.__GRAPH__=${JSON.stringify(graph.json).replace(/</g, '\\u003c')};</script>
 <script>${GRAPH_JS}</script>`, { liveReload: !staticRender });
@@ -626,6 +645,9 @@ export function scaffold(repo, number, options = {}) {
 const GRAPH_JS = fs.readFileSync(path.join(ROOT, 'graph.client.js'), 'utf8');
 const CHAT_JS = fs.readFileSync(path.join(ROOT, 'chat.client.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+
+// Opens the file block a "Read first" link points to (also a skipped file inside its folded list), on click, on a hash change and on load.
+export const OPEN_HASH_JS = `(()=>{const openHash=()=>{const e=location.hash&&document.getElementById(decodeURIComponent(location.hash.slice(1)));if(!e)return;for(let n=e;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;e.scrollIntoView()};addEventListener('hashchange',openHash);document.querySelectorAll('a.goto').forEach(a=>a.addEventListener('click',()=>setTimeout(openHash,0)));openHash()})();`;
 
 const CLIENT_JS = `(()=>{const R=window.__REVIEW__,S=window.localStorage;const g=(k)=>{try{return JSON.parse(S.getItem('rh:'+k))}catch{return null}},s=(k,v)=>{try{S.setItem('rh:'+k,JSON.stringify(v))}catch{}};
 document.querySelectorAll('input[type=checkbox][data-k]').forEach(c=>{c.checked=!!g(c.dataset.k);c.onchange=()=>s(c.dataset.k,c.checked)});
