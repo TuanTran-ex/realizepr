@@ -7,7 +7,7 @@ import { init, parseDiff, renderReview } from '../src.mjs';
 import { runHub, makeTempGitRepo } from './helpers.mjs';
 
 const projectDir = makeTempGitRepo();
-runHub(['init'], { cwd: projectDir });
+runHub(['init', '--config-only'], { cwd: projectDir });
 const setConfig = (extra) => {
   const file = path.join(projectDir, 'realizepr.config.json');
   const base = JSON.parse(fs.readFileSync(file, 'utf8'));

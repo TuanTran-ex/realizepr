@@ -14,7 +14,7 @@ One small JSON file per PR describes the review. The tool fetches the diff, stat
 
 ```bash
 cd your-project
-realizepr init                 # or: init --language vi
+realizepr init                 # shows the files, asks once; or: init --language vi
 realizepr doctor               # checks node, gh, chat command
 realizepr scaffold your-org/your-repo 12
 # fill .realizepr/data/your-repo-12.json (see AUTHORING.md)
@@ -28,8 +28,9 @@ Until the package is published to npm, get the `realizepr` command with `npm lin
 
 | Command | What it does |
 |---|---|
-| `init [--language <code>]` | Creates `realizepr.config.json`, `.realizepr/` and prints a snippet for your `AGENTS.md`. |
-| `init --ci` / `init --agent` | Also installs the CI workflow / the agent skill, `AGENTS.md` block and hooks (Claude Code, Codex, GitHub Copilot; Antigravity gets the skill only). `--agents <list>` picks tools. |
+| `init [--yes] [--language <code>]` | Installs everything: `realizepr.config.json`, `.realizepr/`, the CI workflow and the agent files. Shows the file list, asks once (`--yes` skips it), writes nothing outside a git repository. Run it again to update; your edits are kept. |
+| `init --ci` / `init --agent` / `init --config-only` | Only the CI workflow / only the agent skill, `AGENTS.md` block and hooks (Claude Code, Codex, GitHub Copilot; Antigravity gets the skill and `AGENTS.md` only) / only the config and local folders. |
+| `uninstall [--ci\|--agent] [--yes]` | Lists and removes the workflow, agent files, hooks and `AGENTS.md` block; your config and review data stay. |
 | `guide` | Prints how to write the data file. |
 | `doctor` | Checks Node, `gh` login, the chat command and shows the active config. |
 | `scaffold <owner/repo> <pr>` | Prints the changed files and creates a stub data file. |

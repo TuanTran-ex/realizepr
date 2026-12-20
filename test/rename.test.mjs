@@ -33,7 +33,7 @@ test('help prints the new command name', () => {
 
 test('init creates realizepr.config.json and .realizepr/data', () => {
   const projectDir = makeTempDir();
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   assert.ok(fs.existsSync(path.join(projectDir, 'realizepr.config.json')));
   assert.ok(fs.existsSync(path.join(projectDir, '.realizepr', 'data')));
 });

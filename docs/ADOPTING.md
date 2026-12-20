@@ -5,32 +5,40 @@ One installed copy of realizepr serves any number of repositories. Each project 
 ## 1. Add it to a project (about two minutes)
 
 ```bash
-cd your-project
-realizepr init --language en       # use a built-in code (vi) or your own, see "Language"
+cd your-project                    # a git repository
+realizepr init --language en       # shows the files, asks once, then writes (add --yes in a script)
 realizepr doctor                   # fixes to make are listed with a hint
 ```
 
-`init` creates:
+`init` installs everything by default and does not write anything before you confirm. It prints the list of files it will create or change, notes that the workflow and the hooks run on the machine of everyone who opens PRs or uses AI tools in the repository, and asks once. Answer `n` and nothing is changed. Outside a git repository it stops and writes nothing. On a clean repository the whole install takes well under five minutes.
 
 | Path | Purpose |
 |---|---|
 | `realizepr.config.json` | Settings for this project (language, folders, port, chat). |
 | `.realizepr/data/` | One JSON file per PR. Commit it if you want reviews versioned. |
 | `.realizepr/example-pr.json` | A filled example to copy from. |
-| `.realizepr/.gitignore` | Ignores `site/` and `cache/` (generated). |
+| `.realizepr/.gitignore` | Ignores `site/`, `cache/`, `local.json` and `server.json` (generated or personal). |
+| `.github/workflows/realizepr.yml` | The CI workflow (`--ci` alone installs only this part). |
+| the agent files | The skill, the `AGENTS.md` block and the hooks (`--agent` alone installs only these, see below). |
 
-Then paste the snippet `init` printed into the project's `AGENTS.md` (or `CLAUDE.md`, Copilot instructions, etc.) so an agent creates the review page after it opens a PR:
+`realizepr init --config-only` writes only the config and the local folders: nothing that runs, so it asks nothing and works outside git. It prints a snippet to paste into your `AGENTS.md` so an agent creates the page after it opens a PR (the full install does this for you).
 
-```markdown
-## Review page
-After opening a PR: read AUTHORING.md of realizepr, run `realizepr scaffold <owner/repo> <pr>`,
-fill .realizepr/data/<repo>-<pr>.json, run `realizepr check <owner/repo> <pr>` (must exit 0),
-then `realizepr up` and give the user the page link.
+Without `gh` (or not logged in) the rest is still installed, and the output names what needs it (`open`, `scaffold <owner/repo> <pr>`, the visibility check for public publishers) and how to fix it: install it from https://cli.github.com, then `gh auth login`. When it ends, `init` also reminds you of what chat sends: the code of the PR goes to the AI you choose, only after you agree on the page; turn chat off with `"chat": { "enabled": false }`.
+
+### Update and uninstall
+
+Run `realizepr init` again to update. Each file the tool wrote starts with a `realizepr:managed sha256=...` line (the `AGENTS.md` block sits between `realizepr` markers, the hooks are found by their command). If the hash still matches, the file is ours and is updated; if you edited it, it is kept as it is and the list shows how far it differs (`keep ... +2 -4 lines`). A file from an older version without a marker is kept too, unless it is identical to the current text. To get the current version of a kept file, delete it and run `init` again.
+
+```bash
+realizepr uninstall                # lists the files, hooks and AGENTS.md block, asks once, removes them
+realizepr uninstall --ci           # only the workflow (or --agent for only the agent files)
 ```
+
+`uninstall` removes only what the tool wrote, leaves no hook or workflow behind, and never touches other files: your config, `.realizepr/` data and the rest of your `AGENTS.md` and settings stay. A file you edited stays too, unless you add `--remove-edited`. With `--yes` it does not ask.
 
 ### Agent automation
 
-`realizepr init --agent` (add `--ci` for the workflow) does the pasting for you, for Claude Code, Codex, GitHub Copilot and Antigravity. To set up only some, name them: `realizepr init --agents codex,copilot` (names: `claude`, `codex`, `copilot`, `antigravity`).
+`realizepr init --agent` (the default `init` includes it) does the pasting for you, for Claude Code, Codex, GitHub Copilot and Antigravity. To set up only some, name them: `realizepr init --agents codex,copilot` (names: `claude`, `codex`, `copilot`, `antigravity`).
 
 | Tool | Skill (the steps to write the page) | Reminder right after a PR is opened |
 |---|---|---|

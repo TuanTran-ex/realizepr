@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { listPublishers, detectVisibility, publisherBlockReason } from '../ci.mjs';
-import { repoRoot, runHub, makeTempDir } from './helpers.mjs';
+import { repoRoot, runHub, makeTempDir as makePlainDir } from './helpers.mjs';
+import { execFileSync } from 'node:child_process';
+// an install needs a git repository (FR-017)
+const makeTempDir = (prefix) => { const dir = makePlainDir(prefix); execFileSync('git', ['init', '-q', dir]); return dir; };
 
 const version = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).version;
 
@@ -12,7 +15,7 @@ function initWorkflow(...extraArgs) {
   const projectDir = makeTempDir('realizepr-ci-');
   // visibility cannot be determined in tests, so public publishers need the explicit confirmation (FR-023)
   const confirm = extraArgs.some((arg) => arg === 'cloudflare' || arg === 'pages') && !extraArgs.includes('--no-confirm') ? ['--confirm-public'] : [];
-  const result = runHub(['init', '--ci', ...extraArgs.filter((arg) => arg !== '--no-confirm'), ...confirm], { cwd: projectDir });
+  const result = runHub(['init', '--yes', '--ci', ...extraArgs.filter((arg) => arg !== '--no-confirm'), ...confirm], { cwd: projectDir });
   const workflowFile = path.join(projectDir, '.github', 'workflows', 'realizepr.yml');
   return { projectDir, result, workflow: fs.existsSync(workflowFile) ? fs.readFileSync(workflowFile, 'utf8') : null };
 }
@@ -48,7 +51,7 @@ test('an unknown publisher exits 2 and names the known ones', () => {
 
 test('plain init creates no workflow', () => {
   const projectDir = makeTempDir('realizepr-ci-');
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   assert.ok(!fs.existsSync(path.join(projectDir, '.github')));
 });
 
@@ -58,10 +61,10 @@ test('known publishers are listed from the templates', () => {
 
 test('init --ci adds the workflow to an already initialized project without touching its config', () => {
   const projectDir = makeTempDir('realizepr-ci-');
-  assert.equal(runHub(['init', '--language', 'vi'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only', '--language', 'vi'], { cwd: projectDir }).status, 0);
   const configFile = path.join(projectDir, 'realizepr.config.json');
   const before = fs.readFileSync(configFile, 'utf8');
-  const result = runHub(['init', '--ci'], { cwd: projectDir });
+  const result = runHub(['init', '--yes', '--ci'], { cwd: projectDir });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(configFile, 'utf8'), before);
   assert.ok(fs.existsSync(path.join(projectDir, '.github', 'workflows', 'realizepr.yml')));
@@ -117,7 +120,7 @@ test('a private repo choosing pages or cloudflare without confirmation stops and
     assert.equal(workflow, null);
     assert.ok(!fs.existsSync(path.join(projectDir, '.github')));
     // nothing else is left behind either: no config and no .realizepr folder
-    assert.deepEqual(fs.readdirSync(projectDir), [], publisher);
+    assert.deepEqual(fs.readdirSync(projectDir).filter((name) => name !== '.git'), [], publisher);
   }
 });
 
@@ -125,7 +128,7 @@ test('a public repo choosing pages needs no confirmation flag', () => {
   const projectDir = makeTempDir('realizepr-public-');
   const binDir = makeTempDir('realizepr-fakegh-');
   fs.writeFileSync(path.join(binDir, 'gh'), '#!/bin/sh\necho false\n', { mode: 0o755 });
-  const result = runHub(['init', '--ci', '--publisher', 'pages'], { cwd: projectDir, env: { PATH: `${binDir}${path.delimiter}${process.env.PATH}` } });
+  const result = runHub(['init', '--yes', '--ci', '--publisher', 'pages'], { cwd: projectDir, env: { PATH: `${binDir}${path.delimiter}${process.env.PATH}` } });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(fs.existsSync(path.join(projectDir, 'realizepr.config.json')));
   assert.ok(fs.existsSync(path.join(projectDir, '.github', 'workflows', 'realizepr.yml')));

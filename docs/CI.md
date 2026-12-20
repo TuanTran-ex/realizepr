@@ -30,7 +30,11 @@ No reminder for draft PRs, PRs from forks or PRs opened by bots. To turn it off,
 
 To have the author's agent write the file as soon as the PR is open, see "Agent automation" in `ADOPTING.md`.
 
-A workflow installed earlier does not remind: run `realizepr init --ci` again (with your `--publisher`) to update it. This overwrites `.github/workflows/realizepr.yml`.
+A workflow installed earlier does not remind: run `realizepr init --ci` again (with your `--publisher`) to update it. The update keeps a workflow you edited and shows how far it differs; see "Update and uninstall" in `ADOPTING.md`.
+
+### Require the page
+
+By default the page is optional and the check stays green. To make it required, add `"ci": { "requirePage": true }` to `realizepr.config.json` (default `false`). Then a PR without a page gets the comment "Review page required" and a red check that says how to create it. Draft, fork and bot PRs are still left alone. CI reads this setting from the base branch, so a PR cannot switch it off by editing its own config. The value must be `true` or `false`; anything else stops the build and names the field.
 
 ## Publishers
 

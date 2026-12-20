@@ -14,7 +14,7 @@ Mỗi PR được mô tả bằng một file JSON nhỏ. Công cụ tự lấy d
 
 ```bash
 cd your-project
-realizepr init --language vi   # bỏ --language để dùng tiếng Anh
+realizepr init --language vi   # hiện danh sách file, hỏi một lần; bỏ --language để dùng tiếng Anh
 realizepr doctor               # kiểm tra node, gh, lệnh chat
 realizepr scaffold your-org/your-repo 12
 # điền .realizepr/data/your-repo-12.json (xem AUTHORING.md)
@@ -28,8 +28,9 @@ Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này
 
 | Lệnh | Tác dụng |
 |---|---|
-| `init [--language <code>]` | Tạo `realizepr.config.json`, thư mục `.realizepr/` và in một đoạn mẫu để dán vào `AGENTS.md`. |
-| `init --ci` / `init --agent` | Cài thêm workflow CI / skill cho agent, khối trong `AGENTS.md` và hook (Claude Code, Codex, GitHub Copilot; Antigravity chỉ có skill). `--agents <list>` để chọn công cụ. |
+| `init [--yes] [--language <code>]` | Cài tất cả: `realizepr.config.json`, `.realizepr/`, workflow CI và file agent. Hiện danh sách file, hỏi một lần (`--yes` bỏ qua), không ghi gì ngoài git repository. Chạy lại để cập nhật; phần bạn sửa được giữ. |
+| `init --ci` / `init --agent` / `init --config-only` | Chỉ workflow CI / chỉ skill cho agent, khối `AGENTS.md` và hook (Claude Code, Codex, GitHub Copilot; Antigravity chỉ có skill và `AGENTS.md`) / chỉ config và thư mục cục bộ. |
+| `uninstall [--ci\|--agent] [--yes]` | Liệt kê và gỡ workflow, file agent, hook và khối `AGENTS.md`; config và dữ liệu review được giữ. |
 | `guide` | In hướng dẫn viết file dữ liệu (bản tiếng Anh). |
 | `doctor` | Kiểm tra Node, đăng nhập `gh`, lệnh chat và hiện cấu hình đang dùng. |
 | `scaffold <owner/repo> <pr>` | In danh sách file đã đổi và tạo file dữ liệu mẫu. |

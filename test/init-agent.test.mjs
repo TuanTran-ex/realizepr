@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HOOK_COMMAND, upsertBlock, mergeHookSettings } from '../agent.mjs';
-import { runHub, makeTempDir } from './helpers.mjs';
+import { runHub, makeTempDir as makePlainDir } from './helpers.mjs';
+// an install needs a git repository (FR-017)
+const makeTempDir = (prefix) => { const dir = makePlainDir(prefix); execFileSync('git', ['init', '-q', dir]); return dir; };
 
 const SKILL = '.claude/skills/realizepr-review-page/SKILL.md';
 const SETTINGS = '.claude/settings.json';
@@ -18,7 +20,7 @@ function write(dir, file, text) {
   fs.writeFileSync(path.join(dir, file), text);
 }
 function initAgent(projectDir = makeTempDir('realizepr-agent-'), ...extraArgs) {
-  return { projectDir, result: runHub(['init', '--agent', ...extraArgs], { cwd: projectDir }) };
+  return { projectDir, result: runHub(['init', '--yes', '--agent', ...extraArgs], { cwd: projectDir }) };
 }
 
 test('the hook command stays silent on machines without realizepr', () => {
@@ -100,7 +102,7 @@ test('a legacy config is not shadowed by a new one', () => {
   for (const flag of ['--agent', '--ci']) {
     const projectDir = makeTempDir('realizepr-agent-');
     write(projectDir, 'review-hub.config.json', '{"language":"vi"}\n');
-    const result = runHub(['init', flag], { cwd: projectDir });
+    const result = runHub(['init', '--yes', flag], { cwd: projectDir });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!exists(projectDir, 'realizepr.config.json'), flag);
   }
@@ -125,7 +127,7 @@ test('init --ci --agent writes both and does not ask to paste a snippet', () => 
 
 test('plain init writes no agent files', () => {
   const projectDir = makeTempDir('realizepr-agent-');
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   assert.ok(!exists(projectDir, '.claude') && !exists(projectDir, 'AGENTS.md'));
 });
 

@@ -27,7 +27,7 @@ test('schemaVersion must be a positive integer', () => {
 test('build reports a too-new file and still builds the others', () => {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'good', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   const dataDir = path.join(projectDir, '.realizepr', 'data');
@@ -40,7 +40,7 @@ test('build reports a too-new file and still builds the others', () => {
 test('scaffold writes schemaVersion into the stub', () => {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   const stub = JSON.parse(fs.readFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), 'utf8'));
@@ -69,7 +69,7 @@ test('wrong types and missing required fields name the offending field', () => {
 
 test('check exits non-zero and names the field for a file with a wrong type', () => {
   const projectDir = makeTempDir();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), JSON.stringify({ repo: 'demo', pr: 1, summary: ['not', 'text'] }));
   const result = runHub(['check', 'demo', '1'], { cwd: projectDir });
   assert.notEqual(result.status, 0);
@@ -98,7 +98,7 @@ test('unknown fields are accepted and kept', () => {
 test('JSON that is not an object is rejected with a message, not a TypeError', () => {
   for (const bad of [null, [], 'text', 3]) assert.throws(() => checkSchema(bad, 'x.json'), /x\.json: the review file must be a JSON object/);
   const projectDir = makeTempDir();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   fs.writeFileSync(path.join(projectDir, '.realizepr', 'data', 'demo-1.json'), 'null');
   const result = runHub(['check', 'demo', '1'], { cwd: projectDir });
   assert.notEqual(result.status, 0);

@@ -5,34 +5,40 @@ Một bản cài realizepr dùng được cho nhiều repository. Mỗi dự án
 ## 1. Thêm vào một dự án (khoảng hai phút)
 
 ```bash
-cd your-project
-realizepr init --language vi       # dùng mã có sẵn (en, vi) hoặc mã của bạn, xem "Ngôn ngữ"
+cd your-project                    # một git repository
+realizepr init --language vi       # hiện danh sách file, hỏi một lần rồi mới ghi (thêm --yes trong script)
 realizepr doctor                   # những chỗ cần sửa được liệt kê kèm gợi ý
 ```
 
-`init` tạo ra:
+Mặc định `init` cài tất cả và không ghi gì trước khi bạn xác nhận. Lệnh in danh sách file sẽ tạo hoặc sửa, nhắc rằng workflow và hook chạy trên máy của mọi người mở PR hoặc dùng công cụ AI trong repository, rồi hỏi một lần. Trả lời `n` thì không có gì thay đổi. Chạy ngoài git repository thì dừng và không ghi gì. Trên repository sạch, cả quá trình cài mất xa dưới năm phút.
 
 | Đường dẫn | Dùng để |
 |---|---|
 | `realizepr.config.json` | Cấu hình của dự án này (ngôn ngữ, thư mục, cổng, chat). |
 | `.realizepr/data/` | Mỗi PR một file JSON. Commit thư mục này nếu muốn quản lý phiên bản các bản review. |
 | `.realizepr/example-pr.json` | Một ví dụ đã điền sẵn để chép theo. |
-| `.realizepr/.gitignore` | Bỏ qua `site/` và `cache/` (được sinh ra tự động). |
+| `.realizepr/.gitignore` | Bỏ qua `site/`, `cache/`, `local.json` và `server.json` (tự sinh hoặc của riêng từng người). |
+| `.github/workflows/realizepr.yml` | Workflow CI (`--ci` riêng chỉ cài phần này). |
+| file agent | Skill, khối trong `AGENTS.md` và hook (`--agent` riêng chỉ cài phần này, xem bên dưới). |
 
-Sau đó dán đoạn mẫu mà `init` in ra vào `AGENTS.md` của dự án (hoặc `CLAUDE.md`, file hướng dẫn của Copilot, v.v.) để agent tạo trang review sau khi mở PR:
+`realizepr init --config-only` chỉ ghi config và các thư mục cục bộ: không có gì chạy, nên không hỏi và chạy được ngoài git. Lệnh in một đoạn mẫu để dán vào `AGENTS.md` cho agent tạo trang sau khi mở PR (cài đầy đủ làm việc này giúp bạn).
 
-```markdown
-## Review page
-After opening a PR: read AUTHORING.md of realizepr, run `realizepr scaffold <owner/repo> <pr>`,
-fill .realizepr/data/<repo>-<pr>.json, run `realizepr check <owner/repo> <pr>` (must exit 0),
-then `realizepr up` and give the user the page link.
+Thiếu `gh` (hoặc chưa đăng nhập) thì phần còn lại vẫn được cài, và kết quả nêu rõ việc nào cần nó (`open`, `scaffold <owner/repo> <pr>`, kiểm tra repo public/private cho publisher công khai) cùng cách khắc phục: cài từ https://cli.github.com rồi `gh auth login`. Cuối lệnh `init` còn nhắc dữ liệu chat gửi đi: code của PR tới AI bạn chọn, chỉ sau khi bạn đồng ý trên trang; tắt chat bằng `"chat": { "enabled": false }`.
+
+### Cập nhật và gỡ cài đặt
+
+Chạy lại `realizepr init` để cập nhật. Mỗi file do công cụ ghi bắt đầu bằng dòng `realizepr:managed sha256=...` (khối trong `AGENTS.md` nằm giữa marker `realizepr`, hook được nhận ra qua lệnh của nó). Hash còn khớp thì file là của công cụ và được cập nhật; nếu bạn đã sửa thì giữ nguyên và danh sách cho biết khác bao nhiêu (`giữ ... +2 -4 dòng`). File từ bản cũ không có marker cũng được giữ, trừ khi trùng đúng nội dung hiện tại. Muốn lấy bản mới của file đã giữ, hãy xoá file rồi chạy lại `init`.
+
+```bash
+realizepr uninstall                # liệt kê file, hook và khối AGENTS.md, hỏi một lần rồi gỡ
+realizepr uninstall --ci           # chỉ workflow (hoặc --agent chỉ file agent)
 ```
 
-(Đoạn này giữ tiếng Anh vì nó dành cho agent đọc.)
+`uninstall` chỉ gỡ những gì công cụ đã ghi, không để hook hay workflow chạy ngầm, và không đụng file khác: config, dữ liệu `.realizepr/`, phần còn lại của `AGENTS.md` và file settings đều được giữ. File bạn đã sửa cũng được giữ, trừ khi thêm `--remove-edited`. Có `--yes` thì không hỏi.
 
 ### Tự động hoá với agent
 
-`realizepr init --agent` (thêm `--ci` nếu muốn cả workflow) làm luôn việc dán cho bạn, cho Claude Code, Codex, GitHub Copilot và Antigravity. Nếu chỉ muốn cài một vài công cụ, hãy nêu tên: `realizepr init --agents codex,copilot` (các tên: `claude`, `codex`, `copilot`, `antigravity`).
+`realizepr init --agent` (`init` mặc định đã gồm phần này) làm luôn việc dán cho bạn, cho Claude Code, Codex, GitHub Copilot và Antigravity. Nếu chỉ muốn cài một vài công cụ, hãy nêu tên: `realizepr init --agents codex,copilot` (các tên: `claude`, `codex`, `copilot`, `antigravity`).
 
 | Công cụ | Skill (các bước viết trang) | Nhắc ngay sau khi mở PR |
 |---|---|---|
