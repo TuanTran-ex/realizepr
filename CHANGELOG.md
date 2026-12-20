@@ -15,7 +15,14 @@ RealizePR follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### 1.0 notes
+
+First stable release. Since 0.1: reading order for files, local review with `open`, `up`/`status`/`stop`, one-command install and uninstall, optional required review page in CI, usage statistics, a map from every Must requirement to a test, and an audit that fails if the code reaches the network outside four paths. No telemetry. Linux and macOS are supported; Windows through WSL is experimental. Support is best effort.
+
 ### Added
+- `realizepr stats [--since <date>] [--limit <n>]`: counts the PRs of the last 30 days (500 at most) and how many have a review page, from one `gh` query; prints on your machine and sends nothing. "No data" when there is no PR; "result incomplete" with how to narrow the period when the limit is reached.
+- `docs/PRIVACY.md` (no telemetry, the four network paths), `docs/TESTING.md` (which test covers which Must requirement), a go-live checklist in `docs/RELEASING.md`, and the README section on supported platforms and support.
+- Tests that keep these true: `test/coverage.test.mjs` and `test/network-audit.test.mjs`.
 - `realizepr init` installs everything by default (config, CI workflow, agent files): it shows the list of files and the note that hooks and workflows run on everyone's machine, asks once (`--yes` for scripts), and writes nothing when you decline or run outside a git repository. `--ci`, `--agent` and `--agents` install one part. Without `gh` the rest is still installed and the output says what needs it. After install it reminds you what chat sends to the AI and how to turn it off.
 - Running `init` again updates only what the tool wrote: files carry a `realizepr:managed sha256=...` marker, and a file you edited is kept with its difference shown.
 - `realizepr uninstall [--ci|--agent] [--yes] [--remove-edited]`: lists the workflow, agent files, hook entries and `AGENTS.md` block, asks once and removes them; your config, review data and other files stay.

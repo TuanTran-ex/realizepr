@@ -105,6 +105,17 @@ Nhà cung cấp dựng sẵn là `claude`. Muốn thêm nhà cung cấp khác, k
 - `realizepr up` chạy server nền cho agent và tự động hoá. Nó in `started` hoặc `already running` kèm PID, `realizepr status` hiện PID, cổng và project, `realizepr stop` tắt đúng server đó, và nó tự tắt sau `server.idleMinutes` (mặc định 30) không có request. Trạng thái nằm ở `.realizepr/server.json`, không commit.
 - Server chỉ lắng nghe `127.0.0.1` và từ chối request có host hoặc origin ngoài danh sách cho phép (`allowedOrigins`).
 
+## Thống kê sử dụng
+
+`realizepr stats` cho biết các trang review có được viết hay không. Lệnh hỏi `gh` các PR tạo trong 30 ngày gần nhất (tối đa 500; đổi bằng `--since 2026-12-01` và `--limit 200`) rồi in số PR, số PR có đổi một file `*.json` trong thư mục dữ liệu của bạn, và tỉ lệ.
+
+```bash
+realizepr stats
+realizepr stats --since 2026-12-01 --limit 200
+```
+
+Lệnh chỉ chạy một truy vấn `gh`, không ghi và không gửi gì đi: số liệu tính ngay trên máy bạn. Không có PR trong kỳ thì in "không có dữ liệu"; chạm giới hạn thì in "kết quả chưa đầy đủ" kèm cách thu hẹp kỳ; thiếu `gh` hoặc chưa đăng nhập thì dừng và nói cách sửa. Lệnh chỉ đo việc dùng, không đo reviewer có hiểu hơn hay không.
+
 ## 5. Giới hạn hiện tại
 
 | Giới hạn | Chi tiết |
@@ -112,6 +123,7 @@ Nhà cung cấp dựng sẵn là `claude`. Muốn thêm nhà cung cấp khác, k
 | Nguồn diff | PR trên GitHub qua `gh`, hoặc bất kỳ bản clone git nào trên máy (xem "Không dùng GitHub"). Chưa đọc được thông tin PR của GitLab/Bitbucket; hãy review nhánh bằng nguồn git. |
 | Tab quan hệ file | Đường nối import được phân tích cho TypeScript/JavaScript/Vue, Python, Dart và Go. Ngôn ngữ khác chỉ hiện cây thư mục và các `relations` bạn khai báo tay. Việc khớp dựa trên đuôi đường dẫn, nên monorepo có hai file cùng đường dẫn module có thể bị nối nhầm. |
 | Server local | `realizepr serve` chỉ phục vụ trang trên 127.0.0.1. Muốn chia sẻ với team qua CI, xem [CI.md](CI.md). |
+| Hệ điều hành | Linux và macOS (Node 20+) được hỗ trợ và test trong CI. Windows chỉ chạy qua WSL, mức thử nghiệm (chưa thử). Hỗ trợ theo khả năng (best effort). |
 | Ngôn ngữ có sẵn | `en`, `vi`. Ngôn ngữ khác chỉ cần sao chép và dịch. |
 
 ## 6. Không dùng GitHub (nguồn git)

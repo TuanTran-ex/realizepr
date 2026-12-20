@@ -38,6 +38,7 @@ Usage: realizepr <command> [args]
   ci-missing                        remind, without failing, that a PR has no review page (used by CI)
   agent-hook                        answer the agent hook after a PR is opened (reads stdin)
   guide                             print how to write the data file
+  stats [--since <date>] [--limit <n>]  count the PRs of the last 30 days (500 at most) that have a review page; one gh query, nothing sent
   open <pr>                         fetch the PR's review page through gh and open it here (Ctrl+C stops it)
   serve [port]                      build, watch the data folder, serve the pages with live reload
   up [port]                         start serve in the background if it is not running (stops itself when idle)
@@ -250,6 +251,15 @@ else if (cmd === 'status') {
   process.kill(running.pid, 'SIGTERM');
   for (let waited = 0; waited < 50 && isAlive(running.pid); waited++) await new Promise((resolve) => setTimeout(resolve, 100));
   ok(isAlive(running.pid) ? `sent SIGTERM to PID ${running.pid}; it has not exited yet` : `stopped PID ${running.pid} (port ${running.port})`);
+} else if (cmd === 'stats') {
+  const { parseStatsArgs, collectStats, formatStats } = await import('../stats.mjs');
+  try {
+    const { since, limit } = parseStatsArgs(args);
+    ok(formatStats(collectStats({ config, since, limit }), translator({ toolRoot: TOOL_ROOT, projectRoot: config.projectRoot, language: config.language || 'en' })));
+  } catch (error) {
+    if (error instanceof OpenError) fail(`realizepr: ${error.message}`, error.exitCode);
+    throw error;
+  }
 } else if (cmd === 'open') {
   const { startServer } = await import('../server.mjs');
   const { checkPrNumber, checkReviewFile } = await import('../schema.mjs');

@@ -105,6 +105,17 @@ The built-in provider is `claude`. To offer another one, add its CLI as `chat.cu
 - `realizepr up` starts the server in the background for agents and automation. It prints `started` or `already running` with the PID, `realizepr status` shows PID, port and project, `realizepr stop` stops exactly that server, and it stops itself after `server.idleMinutes` (default 30) without a request. The state is in `.realizepr/server.json`, which is not committed.
 - The server listens on `127.0.0.1` only and refuses requests with a host or origin outside the allowed list (`allowedOrigins`).
 
+## Usage statistics
+
+`realizepr stats` tells you whether the review pages are being written. It asks `gh` for the PRs created in the last 30 days (500 at most; change them with `--since 2026-12-01` and `--limit 200`) and prints how many PRs there are, how many changed a `*.json` file in your data folder, and the share.
+
+```bash
+realizepr stats
+realizepr stats --since 2026-12-01 --limit 200
+```
+
+It runs one `gh` query, writes nothing and sends nothing: the numbers are computed on your machine. No PRs in the period prints "no data"; reaching the limit prints "result incomplete" and how to narrow the period; `gh` missing or not logged in stops with how to fix it. It measures use only, not whether reviewers understand more.
+
 ## 5. Current limits
 
 | Limit | Detail |
@@ -112,6 +123,7 @@ The built-in provider is `claude`. To offer another one, add its CLI as `chat.cu
 | Diff source | GitHub PRs through `gh`, or any local git clone (see "Without GitHub"). GitLab/Bitbucket PR metadata is not read; review the branch with the git source instead. |
 | File relations tab | Import arcs are parsed for TypeScript/JavaScript/Vue, Python, Dart and Go. Other languages show the tree and any `relations` you declare by hand. Matching is by path suffix, so a monorepo with two files of the same module path may link the wrong one. |
 | Local server | `realizepr serve` serves pages on 127.0.0.1 only. To share them with a team through CI, see [CI.md](CI.md). |
+| Operating systems | Linux and macOS (Node 20+) are supported and tested in CI. Windows works through WSL only, as experimental (not yet tried). Support is best effort. |
 | Built-in locales | `en`, `vi`. Others are a copy-and-translate away. |
 
 ## 6. Without GitHub (git source)

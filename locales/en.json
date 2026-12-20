@@ -199,5 +199,12 @@
   "uninstall.title": "realizepr will remove:",
   "uninstall.stays": "Your config, review data and anything else not listed here stay as they are.",
   "uninstall.confirm": "Remove these?",
-  "uninstall.done": "Done: {count} file(s) removed or cleaned."
+  "uninstall.done": "Done: {count} file(s) removed or cleaned.",
+  "stats.noData": "No pull requests since {since}: no data.",
+  "stats.period": "Pull requests created since {since}",
+  "stats.total": "Pull requests: {n}",
+  "stats.withPage": "With a review page: {n}",
+  "stats.ratio": "Share with a review page: {pct}%",
+  "stats.incomplete": "Result incomplete: the limit of {limit} pull requests was reached. Narrow the period with a later --since (now {since}) or raise --limit.",
+  "stats.local": "Computed on this machine from one gh query; nothing was sent anywhere."
 }
