@@ -46,6 +46,7 @@ export function auditSource(file, text) {
   for (const match of text.matchAll(/=\s*fetch\b(?!\()/g)) problems.push(`${file}: fetch is aliased, so its calls cannot be audited`);
   for (const match of text.matchAll(/new\s+EventSource\(\s*(.{0,30})/g)) if (!/^['"]\/(?!\/)/.test(match[1])) problems.push(`${file}: EventSource(${match[1]}...) is not the local server`);
   // child processes: gh and git by name, or one of the known variable commands; a namespace import of child_process is refused
+  for (const match of text.matchAll(/(?:require|import)\s*\(\s*['"](?:node:)?child_process['"]\s*\)/g)) problems.push(`${file}: loads child_process as a whole (${match[0]}); import the functions by name so each call can be audited`);
   for (const match of text.matchAll(/import\s+(?:\*\s+as\s+)?(\w+)\s+from\s+['"](?:node:)?child_process['"]/g)) problems.push(`${file}: imports child_process as ${match[1]}; import the functions by name so each call can be audited`);
   for (const match of text.matchAll(/(?<![\w$])(?:spawn|spawnSync|execFile|execFileSync|execSync|fork|(?<!\.)exec)\(\s*([^,)]+)/g)) {
     const argument = match[1].trim();
@@ -86,6 +87,11 @@ test('NFR-013: a new network call is caught and the file is named', () => {
     ["const out = child_process.execSync(cmd)", /through a namespace|starts cmd/],
     ["import * as cp from 'node:child_process'; cp.exec(cmd)", /imports child_process as cp/],
     ["import cp from 'child_process'", /imports child_process as cp/],
+    ["require('child_process').exec(cmd)", /loads child_process as a whole/],
+    ["const cp = require(\"node:child_process\")", /loads child_process as a whole/],
+    ["const cp = await import('node:child_process')", /loads child_process as a whole/],
+    ["cp.exec(cmd)", /cp\.exec\( starts a command through a namespace/],
+    ["child_process.spawnSync(tool)", /child_process\.spawnSync\( starts a command through a namespace/],
     ["import dns from 'node:dns/promises'", /imports node:dns\/promises/],
     ["import { Worker } from 'worker_threads'", /imports worker_threads/],
     ["const d = await import('node:dns')", /imports node:dns/],
