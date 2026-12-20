@@ -78,7 +78,9 @@ export function runCiMissing({ env, cwd, runGh, log }) {
     const repo = env.GITHUB_REPOSITORY || event.repository.full_name;
     const pr = event.pull_request.number;
     const body = required ? buildRequiredBody({ repo, pr }) : buildReminderBody({ repo, pr });
-    log(`${required ? 'required' : 'reminder'} comment ${upsertComment({ repo, pr, body, runGh })}`);
+    // a comment that cannot be posted must not turn a required page into a green check
+    try { log(`${required ? 'required' : 'reminder'} comment ${upsertComment({ repo, pr, body, runGh })}`); }
+    catch (error) { log(`warning: no reminder posted (${error.message.split('\n')[0]})`); }
     if (required) log(`::error::No review page for this pull request, and this project requires one (ci.requirePage). Run: realizepr scaffold ${repo} ${pr}`);
     return { required };
   } catch (error) {
@@ -129,13 +131,19 @@ export function planWorkflow({ projectRoot, ...options }) {
   return { part: 'ci', ...decideOwned({ file: WORKFLOW_FILE, current: readIfExists(projectRoot, WORKFLOW_FILE), body: workflowBody(options) }) };
 }
 
-// What `uninstall` would do with the workflow: remove it unless the team edited it.
-export function planWorkflowRemoval({ projectRoot, removeEdited = false }) {
+// What `uninstall` would do with the workflow: remove it unless the team edited it. A workflow from before the markers
+// counts as untouched when it equals one of the templates the tool can write.
+export function planWorkflowRemoval({ projectRoot, toolRoot, removeEdited = false }) {
   const current = readIfExists(projectRoot, WORKFLOW_FILE);
   if (current === null) return [];
   const stamp = readStamp(current);
-  const untouched = stamp ? sha(stamp.body) === stamp.hash : false;
+  const untouched = stamp ? sha(stamp.body) === stamp.hash : legacyWorkflowBodies(toolRoot).includes(current);
   return [{ part: 'ci', file: WORKFLOW_FILE, ...(untouched || removeEdited ? { status: 'remove' } : { status: 'kept', why: 'edited' }) }];
+}
+
+function legacyWorkflowBodies(toolRoot) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(toolRoot, 'package.json'), 'utf8'));
+  return listPublishers(toolRoot).flatMap((publisher) => [false, true].map((warnPublic) => workflowBody({ toolRoot, publisher, packageName: manifest.name, version: manifest.version, warnPublic })));
 }
 
 export function installWorkflow({ projectRoot, ...options }) {

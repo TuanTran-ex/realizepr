@@ -46,7 +46,7 @@ export function planInstall({ projectRoot, toolRoot, parts, publisher, tools, la
 export function planUninstall({ projectRoot, toolRoot, parts, removeEdited }) {
   const changes = [], problems = [], notInstalled = [];
   if (parts.ci) {
-    const ci = planWorkflowRemoval({ projectRoot, removeEdited });
+    const ci = planWorkflowRemoval({ projectRoot, toolRoot, removeEdited });
     if (ci.length) changes.push(...ci); else notInstalled.push('ci');
   }
   if (parts.agent) {

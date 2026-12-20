@@ -155,3 +155,12 @@ test('WBS-8.4: a command listed in agent.prCommands counts as opening a PR', () 
   assert.match(runHub(['agent-hook'], { cwd: dir, input: hookInput('./scripts/open-pr.sh feature', `${PR_URL}\n`, dir) }).stdout, /was just opened/);
   assert.equal(runHub(['agent-hook'], { cwd: dir, input: hookInput('gh pr create', `${PR_URL}\n`, dir) }).stdout, '');
 });
+
+test('WBS-8.3: when the comment cannot be posted the page is still required, and an optional reminder stays green', () => {
+  const failing = { calls: [], comments: [], runGh: () => { throw new Error('HTTP 403: Resource not accessible by integration'); } };
+  const strict = run(event(), { ci: { requirePage: true } }, failing);
+  assert.deepEqual(strict.result, { required: true });
+  assert.match(strict.lines.join('\n'), /warning: no reminder posted \(HTTP 403/);
+  assert.match(strict.lines.join('\n'), /::error::No review page/);
+  assert.deepEqual(run(event(), {}, failing).result, { required: false });
+});

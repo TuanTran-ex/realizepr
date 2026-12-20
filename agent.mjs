@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadConfig, DEFAULTS } from './config.mjs';
-import { decideOwned, readIfExists, applyChanges, willWrite, readStamp, sha } from './install.mjs';
+import { decideOwned, readIfExists, applyChanges, willWrite, readStamp, sha, lineDiff } from './install.mjs';
 
 export const HOOK_COMMAND = 'command -v realizepr >/dev/null 2>&1 && realizepr agent-hook || true';
 const BLOCK_START = '<!-- realizepr:start -->';
@@ -96,7 +96,7 @@ export function planAgentFiles({ projectRoot, toolRoot, dataDir, tools = AGENT_T
     if (hook.own) {
       // plain JSON has no room for a marker: ours only while it equals our text
       const text = JSON.stringify(hook.own, null, 2) + '\n';
-      add({ file: hook.file, status: current === null ? 'new' : current === text ? 'same' : 'kept', text: current ?? text });
+      add({ file: hook.file, status: current === null ? 'new' : current === text ? 'same' : 'kept', text: current ?? text, ...(current !== null && current !== text ? { diff: lineDiff(text, current) } : {}) });
       continue;
     }
     const merged = mergeHookSettings(current, hook.file);

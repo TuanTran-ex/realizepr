@@ -228,7 +228,7 @@ test('FR-020: a part that is not installed is skipped and named', () => {
 test('FR-020: --ci removes only the workflow', () => {
   const dir = repo();
   runHub(['init', '--yes'], { cwd: dir });
-  runHub(['uninstall', '--ci', '--yes'], { cwd: dir });
+  assert.equal(runHub(['uninstall', '--ci', '--yes'], { cwd: dir }).status, 0);
   assert.ok(!tree(dir).includes(WORKFLOW) && tree(dir).includes(SKILL));
 });
 
@@ -239,7 +239,7 @@ test('FR-020: a file you edited stays unless you ask for it with --remove-edited
   const result = runHub(['uninstall', '--yes'], { cwd: dir });
   assert.match(result.stdout, /keep\s+\.github\/workflows\/realizepr\.yml\s+\(you edited it, so it stays\)/);
   assert.ok(tree(dir).includes(WORKFLOW));
-  runHub(['uninstall', '--yes', '--remove-edited'], { cwd: dir });
+  assert.equal(runHub(['uninstall', '--yes', '--remove-edited'], { cwd: dir }).status, 0);
   assert.ok(!tree(dir).includes(WORKFLOW));
 });
 
@@ -258,4 +258,57 @@ test('init --config-only needs no git repository and writes no workflow, hook or
   const result = runHub(['init', '--config-only'], { cwd: dir });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(tree(dir), ['.realizepr/.gitignore', '.realizepr/example-pr.json', 'realizepr.config.json']);
+});
+
+test('FR-019: an edited Copilot hook file is kept and the list shows a real difference', () => {
+  const dir = repo();
+  runHub(['init', '--yes'], { cwd: dir });
+  const edited = JSON.stringify({ ...JSON.parse(read(dir, '.github/hooks/realizepr.json')), note: 'ours' }, null, 2) + '\n';
+  write(dir, '.github/hooks/realizepr.json', edited);
+  const result = runHub(['init', '--yes'], { cwd: dir });
+  assert.equal(read(dir, '.github/hooks/realizepr.json'), edited);
+  const line = result.stdout.split('\n').find((text) => text.includes('keep') && text.includes('.github/hooks/realizepr.json'));
+  assert.ok(line, result.stdout);
+  assert.doesNotMatch(line, /\+0 -0/);
+  assert.match(line, /\+[1-9]\d* -\d+ lines|\+\d+ -[1-9]\d* lines/);
+});
+
+test('FR-020: an edited skill file and an edited Copilot hook file stay on uninstall and the list says so', () => {
+  const dir = repo();
+  runHub(['init', '--yes'], { cwd: dir });
+  write(dir, SKILL, read(dir, SKILL) + '\nOur rule.\n');
+  write(dir, '.github/hooks/realizepr.json', '{"mine": true}\n');
+  const result = runHub(['uninstall', '--yes'], { cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /keep\s+\.claude\/skills\/realizepr-review-page\/SKILL\.md\s+\(you edited it, so it stays\)/);
+  assert.match(result.stdout, /keep\s+\.github\/hooks\/realizepr\.json\s+\(you edited it, so it stays\)/);
+  assert.ok(read(dir, SKILL).endsWith('Our rule.\n'));
+  assert.equal(read(dir, '.github/hooks/realizepr.json'), '{"mine": true}\n');
+  assert.ok(!tree(dir).includes(WORKFLOW));
+  assert.equal(runHub(['uninstall', '--yes', '--remove-edited'], { cwd: dir }).status, 0);
+  assert.ok(!tree(dir).includes(SKILL) && !tree(dir).includes('.github/hooks/realizepr.json'));
+});
+
+test('FR-020: another hook that shares an entry with ours stays; an entry of ours alone goes', () => {
+  const dir = repo();
+  write(dir, '.claude/settings.json', JSON.stringify({ hooks: { PostToolUse: [
+    { matcher: 'Bash', hooks: [{ type: 'command', command: 'realizepr agent-hook' }, { type: 'command', command: 'lint --fast' }] },
+    { matcher: 'Bash', hooks: [{ type: 'command', command: 'command -v realizepr >/dev/null 2>&1 && realizepr agent-hook || true' }] },
+  ] } }, null, 2) + '\n');
+  const result = runHub(['uninstall', '--agent', '--yes'], { cwd: dir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(read(dir, '.claude/settings.json')), { hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'lint --fast' }] }] } });
+});
+
+test('FR-020: a workflow from before the markers is removed when it is the tool\'s own text, kept when edited', () => {
+  const dir = repo();
+  runHub(['init', '--ci', '--yes'], { cwd: dir });
+  const plain = readStamp(read(dir, WORKFLOW)).body;
+  write(dir, WORKFLOW, plain);
+  assert.equal(runHub(['uninstall', '--ci', '--yes'], { cwd: dir }).status, 0);
+  assert.ok(!tree(dir).includes(WORKFLOW));
+  write(dir, WORKFLOW, plain + '# ours\n');
+  const kept = runHub(['uninstall', '--ci', '--yes'], { cwd: dir });
+  assert.match(kept.stdout, /keep\s+\.github\/workflows\/realizepr\.yml/);
+  assert.ok(tree(dir).includes(WORKFLOW));
 });
