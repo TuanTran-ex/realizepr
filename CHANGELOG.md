@@ -15,6 +15,8 @@ RealizePR follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-21
+
 ### 1.0 notes
 
 First stable release. Since 0.1: reading order for files, local review with `open`, `up`/`status`/`stop`, one-command install and uninstall, optional required review page in CI, usage statistics, a map from every Must requirement to a test, and an audit that fails if the code reaches the network outside four paths. No telemetry. Linux and macOS are supported; Windows through WSL is experimental. Support is best effort.

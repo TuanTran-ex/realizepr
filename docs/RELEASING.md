@@ -15,11 +15,11 @@ Only the maintainer can do this. Tick each item and add the date when it is done
 
 Do these before the release steps below. Each item says how to check it.
 
-- [ ] `npm test` is green on Linux and macOS (the `test` job of the `ci` workflow on the release commit).
-- [ ] `docs/TESTING.md` lists every Must requirement and `test/coverage.test.mjs` passes.
-- [ ] `test/network-audit.test.mjs` passes and `docs/PRIVACY.md` still lists the four network paths.
+- [x] `npm test` is green on Linux and macOS (the `test` job of the `ci` workflow on the release commit).
+- [x] `docs/TESTING.md` lists every Must requirement and `test/coverage.test.mjs` passes.
+- [x] `test/network-audit.test.mjs` passes and `docs/PRIVACY.md` still lists the four network paths.
 - [ ] Every action in `.github/workflows/*.yml` and in `ci/templates/*.yml` is pinned by commit SHA (`test/workflows.test.mjs` checks this). Permissions: `ci.yml` asks for `contents: read` (its `secrets` job also `pull-requests: read`); the `artifact` and `cloudflare` templates ask for `contents: read` and `pull-requests: write`; the `pages` template asks for `contents: write` (it pushes the `gh-pages` branch) and `pull-requests: write`; `publish.yml` also asks for `id-token: write`. Check that nothing asks for more.
-- [ ] A release candidate was published from CI and the npm page shows the provenance badge (see the one-time setup above).
+- [x] A release candidate was published from CI and the npm page shows the provenance badge (see the one-time setup above). Checked 2026-12-20: `0.1.1-rc.1` was published by the `publish` workflow on 2026-12-19 from tag `v0.1.1-rc.1`, and the registry holds a provenance attestation for it.
 - [ ] The browser check below is filled in for this release.
 - [ ] The Windows through WSL trial is recorded in the README support table.
 - [ ] `CHANGELOG.md` has the 1.0 notes (under "Unreleased" until the release commit).

@@ -22,7 +22,7 @@ realizepr check your-org/your-repo 12
 realizepr up                   # http://127.0.0.1:4173/your-repo-12.html
 ```
 
-Until the package is published to npm, get the `realizepr` command with `npm link` inside this repo, or call `node /path/to/realizepr/bin/hub <command>`.
+Install the `realizepr` command with `npm i -g realizepr`. To run from a clone instead, use `npm link` inside the repo, or call `node /path/to/realizepr/bin/hub <command>`.
 
 ## Commands
 

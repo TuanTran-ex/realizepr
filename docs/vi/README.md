@@ -22,7 +22,7 @@ realizepr check your-org/your-repo 12
 realizepr up                   # http://127.0.0.1:4173/your-repo-12.html
 ```
 
-Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này để có lệnh `realizepr`, hoặc gọi `node /path/to/realizepr/bin/hub <command>`.
+Cài lệnh `realizepr` bằng `npm i -g realizepr`. Muốn chạy từ bản clone thì dùng `npm link` trong repo, hoặc gọi `node /path/to/realizepr/bin/hub <command>`.
 
 ## Các lệnh
 
