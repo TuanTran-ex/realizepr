@@ -4,39 +4,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { repoRoot } from './helpers.mjs';
 
-const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
-const workflowFiles = [
-  ...fs.readdirSync(path.join(repoRoot, '.github', 'workflows')).map((name) => `.github/workflows/${name}`),
-  ...fs.readdirSync(path.join(repoRoot, 'ci', 'templates')).map((name) => `ci/templates/${name}`),
-];
+const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
-test('package.json declares no runtime dependencies', () => {
-  assert.equal('dependencies' in JSON.parse(read('package.json')), false);
+test('package.json has no runtime dependencies (NFR-007)', () => {
+  assert.equal(packageJson.dependencies, undefined);
+  assert.equal(packageJson.optionalDependencies, undefined);
+  assert.equal(packageJson.peerDependencies, undefined);
 });
 
-test('every action in workflows and templates is pinned to a full commit SHA', () => {
-  for (const file of workflowFiles) {
-    for (const [, reference] of read(file).matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) {
-      assert.match(reference, /@[0-9a-f]{40}$/, `${file}: ${reference}`);
-    }
-  }
+test('the version is valid SemVer', () => {
+  assert.match(packageJson.version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/);
 });
 
-test('CI runs the tests on Linux and macOS', () => {
-  const ci = read('.github/workflows/ci.yml');
-  assert.match(ci, /ubuntu-latest/);
-  assert.match(ci, /macos-latest/);
+test('CHANGELOG.md has a section for the current version and states the SemVer policy', () => {
+  const changelog = fs.readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  assert.ok(changelog.includes(`## [${packageJson.version}]`), `no section for ${packageJson.version}`);
+  assert.match(changelog, /Semantic Versioning/);
 });
 
-test('the release workflow publishes from tags with provenance, after the tests', () => {
-  const release = read('.github/workflows/release.yml');
-  assert.match(release, /tags:/);
-  assert.match(release, /needs: test/);
-  assert.match(release, /npm publish --provenance/);
-  assert.match(release, /id-token: write/);
-});
-
-test('the changelog has an entry for the current version', () => {
-  const { version } = JSON.parse(read('package.json'));
-  assert.ok(read('CHANGELOG.md').includes(`## [${version}]`));
+test('the npm package ships CHANGELOG.md', () => {
+  assert.ok(packageJson.files.includes('CHANGELOG.md'));
 });

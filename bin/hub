@@ -6,20 +6,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadPlugins } from '../plugins.mjs';
+import { OpenError, resolveRepo, fetchReviewFile, openBrowser } from '../open.mjs';
+import { runningServer, readState, isAlive } from '../server-state.mjs';
 import { isAllowedOrigin, isAllowedHost } from '../server-guard.mjs';
-import { buildCommentBody, upsertComment, installWorkflow, listPublishers, runCiMissing } from '../ci.mjs';
-import { installAgentFiles, agentHookOutput, parseAgentList, AGENT_TOOLS } from '../agent.mjs';
-import { CONFIG_NAME, LEGACY_CONFIG_NAME, loadConfig } from '../config.mjs';
+import { buildCommentBody, upsertComment, listPublishers, runCiMissing, PUBLIC_PUBLISHERS, detectVisibility, publisherBlockReason } from '../ci.mjs';
+import { agentHookOutput, parseAgentList, AGENT_TOOLS, isIgnored } from '../agent.mjs';
+import { planInstall, planUninstall, describeChanges, translator, ghState, applyChanges, willWrite, isGitRepository, askConfirmation } from '../installer.mjs';
+import { CONFIG_NAME } from '../config.mjs';
 
 const TOOL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const USAGE = `RealizePR - understand a pull request before you approve it
 
 Usage: realizepr <command> [args]
 
-  init [--language <code>]          create ${CONFIG_NAME} and the data folders in the current directory
-  init --ci [--publisher <name>]    also install the GitHub Actions workflow (artifact is the default)
-  init --agent                      also install the agent skill, AGENTS.md block and hooks for every supported tool
+  init [--yes] [--language <code>]  install everything: ${CONFIG_NAME}, the CI workflow and the agent files; shows the file
+                                    list and asks once (--yes skips the question); run it again to update
+  init --ci [--publisher <name>]    only the CI part (artifact is the default publisher)
+                                    cloudflare/pages on a private repo need --confirm-public
+  init --agent                      only the agent part: skill, AGENTS.md block and hooks for every supported tool
   init --agents <list>              the same for some tools only: claude,codex,copilot,antigravity
+  init --config-only                only the config and the local folders (no workflow, no hook, no question)
+  uninstall [--ci|--agent] [--yes]  list and remove the workflow, agent files, hooks and AGENTS.md block; your config and
+                                    review data stay; --remove-edited also removes files you edited
   doctor                            check Node, gh, the chat command and the config
   scaffold <owner/repo> <pr>        print the changed files and create a stub data file
   scaffold <name> <n> --base <ref>  same, from a local git clone (no GitHub): base...head, optional --head, --path
@@ -30,8 +38,12 @@ Usage: realizepr <command> [args]
   ci-missing                        remind, without failing, that a PR has no review page (used by CI)
   agent-hook                        answer the agent hook after a PR is opened (reads stdin)
   guide                             print how to write the data file
+  stats [--since <date>] [--limit <n>]  count the PRs of the last 30 days (500 at most) that have a review page; one gh query, nothing sent
+  open <pr>                         fetch the PR's review page through gh and open it here (Ctrl+C stops it)
   serve [port]                      build, watch the data folder, serve the pages with live reload
-  up [port]                         start serve in the background if it is not running
+  up [port]                         start serve in the background if it is not running (stops itself when idle)
+  status                            show the running server of this project: PID, port, since when
+  stop                              stop the background server of this project
   help                              show this text
 
 Config: ${CONFIG_NAME} (searched from the current directory upwards). Docs: docs/ADOPTING.md, AUTHORING.md.`;
@@ -40,8 +52,8 @@ const runGh = (ghArgs) => execFileSync('gh', ghArgs, { encoding: 'utf8', stdio: 
 
 // Commands that must never fail run before the renderer loads: a broken config or plugin cannot stop them.
 if (process.argv[2] === 'ci-missing') {
-  runCiMissing({ env: process.env, cwd: process.cwd(), runGh, log: (line) => console.log(line) });
-  process.exit(0);
+  const { required } = runCiMissing({ env: process.env, cwd: process.cwd(), runGh, log: (line) => console.log(line) });
+  process.exit(required ? 1 : 0);
 }
 
 if (process.argv[2] === 'agent-hook') {
@@ -52,11 +64,15 @@ if (process.argv[2] === 'agent-hook') {
   process.exit(0);
 }
 
-const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData } = await import('../src.mjs');
+// a config that cannot be read (bad JSON, a bad priority weight) stops with its message, not a stack trace
+let loaded;
+try { loaded = await import('../src.mjs'); }
+catch (error) { console.error(`realizepr: ${error.message.split('\n')[0]}`); process.exit(2); }
+const { config, DATA, SITE, buildAll, scaffold, fileView, askAbout, parseDiff, exportPage, buildOne, lookupData, listDataFiles, dataPathOf } = loaded;
 
 const ok = (text) => console.log(text);
 const fail = (text, code = 1) => { console.error(text); process.exit(code); };
-const findData = (repo, pr) => fs.existsSync(DATA) ? fs.readdirSync(DATA).filter((name) => name.endsWith('.json')).find((name) => { try { const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); return data.repo === repo && String(data.pr) === String(pr); } catch { return false; } }) : null;
+const findData = (repo, pr) => listDataFiles().find((name) => { try { const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8')); return data.repo === repo && String(data.pr) === String(pr); } catch { return false; } }) ?? null;
 
 function which(command, args = ['--version']) { try { execFileSync(command, args, { stdio: 'ignore' }); return true; } catch { return false; } }
 
@@ -73,53 +89,87 @@ function doctor() {
   console.log(lines.join('\n')); process.exit(bad ? 1 : 0);
 }
 
-function addCiWorkflow(publisher, { printSnippet }) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
-  const workflowFile = installWorkflow({ projectRoot: process.cwd(), toolRoot: TOOL_ROOT, publisher, packageName: manifest.name, version: manifest.version });
-  ok(`Installed ${path.relative(process.cwd(), workflowFile)} (publisher: ${publisher}).`);
-  if (printSnippet) ok(`\nAdd this to the project's AGENTS.md so agents publish review pages through CI:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then commit that file to the PR branch and push. CI posts the page link on the PR.`);
-}
-
-function addAgentFiles(tools) {
+// The default `init` installs everything: config, the CI workflow and the agent files (FR-016). `--ci` or `--agent` choose
+// one part; `--config-only` writes only the config and the local folders (nothing that runs, so it needs no confirmation).
+async function init(options) {
   const projectRoot = process.cwd();
-  const { written, kept, problems, ignored, hasHooks } = installAgentFiles({ projectRoot, toolRoot: TOOL_ROOT, dataDir: loadConfig(projectRoot).dataDir, tools });
-  ok(written.length ? `Agent files written: ${written.join(', ')}.` : 'Agent files are already in place.');
-  for (const file of kept) ok(`Kept your edited ${file} (delete it and run again for the current version).`);
-  for (const file of ignored) ok(`Warning: ignored by git, so teammates will not get it: ${file}`);
-  if (written.length) ok(`Commit these files.${hasHooks ? ' The hooks run on the machine of anyone who uses these tools in this repository.' : ''}`);
-  if (tools.includes('codex')) ok('Codex: each user has to review and trust the hook once with /hooks.');
-  if (tools.includes('antigravity')) ok('Antigravity gets the skill and AGENTS.md only: no automatic reminder.');
-  if (problems.length) fail(problems.join('\n'));
-}
-
-function addExtras(options) {
-  if (options.ci) addCiWorkflow(options.publisher || 'artifact', { printSnippet: !options.agent });
-  if (options.agent) addAgentFiles(options.tools);
-}
-
-function init(options) {
+  const language = options.language || config.language || 'en';
+  const t = translator({ toolRoot: TOOL_ROOT, projectRoot, language });
   if (options.agentList !== undefined) {
     const parsed = parseAgentList(options.agentList);
     if (parsed.error) fail(parsed.error, 2);
     Object.assign(options, { agent: true, tools: parsed.tools });
   } else options.tools = AGENT_TOOLS;
-  const language = options.language || 'en';
-  const file = path.join(process.cwd(), CONFIG_NAME);
-  const wantsExtras = options.ci || options.agent;
+  const chosen = options.ci || options.agent;
+  const parts = options.configOnly ? { ci: false, agent: false } : { ci: chosen ? options.ci : true, agent: chosen ? options.agent : true };
   const publisher = options.publisher || 'artifact';
-  if (options.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
-  // an existing config, under either name, is kept: a new file must not shadow the legacy one
-  if (wantsExtras && [file, path.join(process.cwd(), LEGACY_CONFIG_NAME)].some((candidate) => fs.existsSync(candidate))) return addExtras(options);
-  if (fs.existsSync(file)) fail(`${CONFIG_NAME} already exists here; not overwriting.`);
-  const settings = { language, defaultRepo: null, dataDir: '.realizepr/data', outDir: '.realizepr/site', cacheDir: '.realizepr/cache', port: 4173, chat: { enabled: true, command: 'claude', model: 'haiku' } };
-  fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-  fs.mkdirSync(path.join(process.cwd(), '.realizepr', 'data'), { recursive: true });
-  fs.writeFileSync(path.join(process.cwd(), '.realizepr', '.gitignore'), 'site/\ncache/\n');
-  fs.copyFileSync(path.join(TOOL_ROOT, 'examples', 'example-pr.json'), path.join(process.cwd(), '.realizepr', 'example-pr.json'));
-  ok(`Created ${CONFIG_NAME} and .realizepr/ (data/, example-pr.json, .gitignore).`);
-  ok(`Language: ${language}${language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`)) ? ` (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it)` : ''}.`);
-  if (wantsExtras) return addExtras(options);
-  ok(`\nAdd this to the project's AGENTS.md so agents create review pages:\n\n## Review page\nAfter opening a PR: read AUTHORING.md of realizepr, run \`realizepr scaffold <owner/repo> <pr>\`, fill .realizepr/data/<repo>-<pr>.json,\nrun \`realizepr check <owner/repo> <pr>\` (must exit 0), then \`realizepr up\` and give the user the page link.`);
+  if (parts.ci && !listPublishers(TOOL_ROOT).includes(publisher)) fail(`unknown publisher "${publisher}" (known: ${listPublishers(TOOL_ROOT).join(', ')})`, 2);
+  // a blocked publisher stops here, before anything is written (FR-023)
+  let visibility = 'public';
+  if (parts.ci && PUBLIC_PUBLISHERS.includes(publisher)) {
+    visibility = detectVisibility(runGh);
+    const blocked = publisherBlockReason({ publisher, visibility, confirmedPublic: options.confirmPublic });
+    if (blocked) fail(blocked, 2);
+  }
+  // nothing is written outside a git repository (FR-017); the config-only mode installs nothing that runs
+  if (!options.configOnly && !isGitRepository(projectRoot)) fail(t('install.notGit'), 2);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
+  const plan = planInstall({ projectRoot, toolRoot: TOOL_ROOT, parts, publisher, tools: options.tools, language, packageName: manifest.name, version: manifest.version, warnPublic: parts.ci && PUBLIC_PUBLISHERS.includes(publisher) && visibility !== 'public' });
+  const pending = willWrite(plan.changes);
+  const lines = describeChanges(plan.changes, t);
+  if (!pending.length) {
+    if (!plan.problems.length && !plan.changes.some((change) => change.status === 'kept')) ok(t('install.upToDate'));
+    if (lines.length) ok(lines.join('\n'));
+    if (plan.problems.length) fail(plan.problems.join('\n'));
+    return;
+  }
+  ok(`${t('install.title')}\n${lines.join('\n')}`);
+  for (const problem of plan.problems) ok(`  !        ${problem}`);
+  if (plan.hasHooks || parts.ci) ok(`\n${t('install.hookNote')}`);
+  if (!options.yes && !options.configOnly) {
+    const answer = await askConfirmation(t('install.confirm'));
+    if (!answer.given) fail(`${t('install.noAnswer')}\n${t('install.unchanged')}`);
+    if (!answer.yes) { ok(t('install.unchanged')); return; }
+  }
+  applyChanges(projectRoot, plan.changes, { dataDir: plan.dataDir });
+  ok(`\n${t('install.done', { count: pending.length })}`);
+  if (language !== 'en' && !fs.existsSync(path.join(TOOL_ROOT, 'locales', `${language}.json`))) ok(`Language: ${language} (no built-in locale; copy locales/en.json to .realizepr/locales/${language}.json and translate it).`);
+  if (options.configOnly) ok(`\n${t('install.snippetLocal')}`);
+  else if (parts.ci && !parts.agent) ok(`\n${t('install.agentsSnippet')}`);
+  if (pending.length && parts.agent && plan.hasHooks) ok(t('install.commit'));
+  for (const file of plan.changes.filter((change) => change.status === 'kept').map((change) => change.file)) ok(`Kept your edited ${file} (delete it and run again for the current version).`);
+  for (const file of plan.installed.filter((candidate) => isIgnored(projectRoot, candidate))) ok(`Warning: ignored by git, so teammates will not get it: ${file}`);
+  if (parts.agent && options.tools.includes('codex')) ok('Codex: each user has to review and trust the hook once with /hooks.');
+  if (parts.agent && options.tools.includes('antigravity')) ok('Antigravity gets the skill and AGENTS.md only: no automatic reminder.');
+  const gh = ghState();
+  if (!options.configOnly && gh !== 'ok') ok(`\n${t(gh === 'missing' ? 'install.gh.missing' : 'install.gh.login')}`);
+  ok(`\n${t('install.privacy')}`);
+  if (plan.problems.length) fail(plan.problems.join('\n'));
+}
+
+// `uninstall` lists what it removes, asks once and removes only that (FR-020). The config and your review data stay.
+async function uninstall(options) {
+  const projectRoot = process.cwd();
+  const t = translator({ toolRoot: TOOL_ROOT, projectRoot, language: config.language || 'en' });
+  if (!isGitRepository(projectRoot)) fail(t('install.notGit'), 2);
+  const chosen = options.ci || options.agent;
+  const parts = { ci: chosen ? options.ci : true, agent: chosen ? options.agent : true };
+  const plan = planUninstall({ projectRoot, toolRoot: TOOL_ROOT, parts, removeEdited: options.removeEdited });
+  if (plan.problems.length) fail(plan.problems.join('\n'));
+  for (const part of plan.notInstalled) ok(t('uninstall.notInstalled', { part: t(`install.part.${part}`) }));
+  const pending = willWrite(plan.changes);
+  if (!plan.changes.length) { ok(t('uninstall.nothing')); return; }
+  ok(`${t('uninstall.title')}\n${describeChanges(plan.changes, t).join('\n')}`);
+  ok(`\n${t('uninstall.stays')}`);
+  if (!pending.length) { ok(t('install.unchanged')); return; }
+  if (!options.yes) {
+    const answer = await askConfirmation(t('uninstall.confirm'));
+    if (!answer.given) fail(`${t('install.noAnswer')}\n${t('install.unchanged')}`);
+    if (!answer.yes) { ok(t('install.unchanged')); return; }
+  }
+  applyChanges(projectRoot, plan.changes);
+  ok(`\n${t('uninstall.done', { count: pending.length })}`);
 }
 
 await loadPlugins(config, { parseDiff });
@@ -128,14 +178,31 @@ const [cmd, ...args] = process.argv.slice(2);
 const flagValue = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') ok(USAGE);
-else if (cmd === 'init') init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher') });
+else if (cmd === 'init') await init({ language: flagValue('--language'), ci: args.includes('--ci'), agent: args.includes('--agent'), agentList: args.includes('--agents') ? flagValue('--agents') ?? '' : undefined, publisher: flagValue('--publisher'), confirmPublic: args.includes('--confirm-public'), yes: args.includes('--yes'), configOnly: args.includes('--config-only') });
+else if (cmd === 'uninstall') await uninstall({ ci: args.includes('--ci'), agent: args.includes('--agent'), yes: args.includes('--yes'), removeEdited: args.includes('--remove-edited') });
 else if (cmd === 'doctor') doctor();
 else if (cmd === 'guide') ok(`${fs.readFileSync(path.join(TOOL_ROOT, 'AUTHORING.md'), 'utf8')}\nExample data file: ${path.join(TOOL_ROOT, 'examples', 'example-pr.json')}`);
 else if (cmd === 'up') {
   const port = Number(args[0] || config.port);
-  const open = await new Promise((resolve) => { const socket = net.connect(port, '127.0.0.1'); socket.on('connect', () => { socket.destroy(); resolve(true); }); socket.on('error', () => resolve(false)); });
-  if (!open) { spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port)], { detached: true, stdio: 'ignore', cwd: config.projectRoot }).unref(); }
-  ok(`${open ? 'already running' : 'started (the first build takes ~10s)'}: http://127.0.0.1:${port}/`);
+  const existing = await runningServer(config);
+  if (existing) ok(`already running (PID ${existing.pid}, port ${existing.port}): http://127.0.0.1:${existing.port}/`);
+  else {
+    const idle = config.server.idleMinutes;
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', String(port), '--idle', String(idle)], { detached: true, stdio: 'ignore', cwd: config.projectRoot });
+    // report "started" only once the server wrote its state file; a server that dies at once (port in use) is an error
+    const outcome = await new Promise((resolve) => {
+      const begun = Date.now();
+      child.once('exit', (code) => resolve({ exited: true, code }));
+      const poll = setInterval(() => {
+        if (readState(config)?.pid === child.pid) { clearInterval(poll); resolve({ ready: true }); }
+        else if (Date.now() - begun > 8000) { clearInterval(poll); resolve({ slow: true }); }
+      }, 100);
+      child.once('exit', () => clearInterval(poll));
+    });
+    child.unref();
+    if (outcome.exited) fail(`the server did not start (it exited with code ${outcome.code}). Is port ${port} already in use? Try another one: realizepr up <port>`, 1);
+    ok(`started (PID ${child.pid}, port ${port}${outcome.slow ? '; still starting' : ''}; the first build takes ~10s; it stops after ${idle} min without activity): http://127.0.0.1:${port}/`);
+  }
 } else if (cmd === 'check') {
   const [repo, pr] = args; if (!repo || !pr) fail('usage: realizepr check <owner/repo> <pr>');
   const file = findData(repo, pr);
@@ -161,7 +228,7 @@ else if (cmd === 'ci-comment') {
   const repo = flagValue('--repo') || process.env.GITHUB_REPOSITORY;
   const pr = flagValue('--pr') || event.pull_request?.number;
   if (!repo || !pr) fail(usage, 2);
-  const body = buildCommentBody({ url, fileCount: flagValue('--files'), checkPassed: !args.includes('--check-failed') });
+  const body = buildCommentBody({ url, fileCount: flagValue('--files'), checkPassed: !args.includes('--check-failed'), pr });
   ok(`comment ${upsertComment({ repo, pr, body, runGh })}`);
 }
 else if (cmd === 'export') {
@@ -174,52 +241,84 @@ else if (cmd === 'export') {
   fs.writeFileSync(outFile, html);
   ok(outFile);
 }
+else if (cmd === 'status') {
+  const running = await runningServer(config);
+  if (!running) { const stale = readState(config); fail(stale && !isAlive(stale.pid) ? 'not running (the state file names a process that is gone)' : 'not running', 1); }
+  ok(`running: PID ${running.pid}, port ${running.port}, project ${running.project_root}, since ${running.started_at}, last activity ${running.last_activity_at}\nhttp://127.0.0.1:${running.port}/`);
+} else if (cmd === 'stop') {
+  const running = await runningServer(config);
+  if (!running) fail('no server of this project is running', 1);
+  process.kill(running.pid, 'SIGTERM');
+  for (let waited = 0; waited < 50 && isAlive(running.pid); waited++) await new Promise((resolve) => setTimeout(resolve, 100));
+  ok(isAlive(running.pid) ? `sent SIGTERM to PID ${running.pid}; it has not exited yet` : `stopped PID ${running.pid} (port ${running.port})`);
+} else if (cmd === 'stats') {
+  const { parseStatsArgs, collectStats, formatStats } = await import('../stats.mjs');
+  try {
+    const { since, limit } = parseStatsArgs(args);
+    ok(formatStats(collectStats({ config, since, limit }), translator({ toolRoot: TOOL_ROOT, projectRoot: config.projectRoot, language: config.language || 'en' })));
+  } catch (error) {
+    if (error instanceof OpenError) fail(`realizepr: ${error.message}`, error.exitCode);
+    throw error;
+  }
+} else if (cmd === 'open') {
+  const { startServer } = await import('../server.mjs');
+  const { checkPrNumber, checkReviewFile } = await import('../schema.mjs');
+  const { OPENED } = await import('../src.mjs');
+  try {
+    if (!config.configFile) throw new OpenError(`not inside a project that uses realizepr (no ${CONFIG_NAME} found from ${process.cwd()} upwards). Run "realizepr init" in the project first.`, 2);
+    if (!args[0]) throw new OpenError('usage: realizepr open <pr>', 2);
+    try { checkPrNumber(args[0], 'open'); } catch (error) { throw new OpenError(error.message, 2); }
+    const repo = resolveRepo(config);
+    const found = fetchReviewFile({ config, repo, number: args[0] });
+    try { checkReviewFile(found.data, found.name); } catch (error) { throw new OpenError(`the review file of PR #${args[0]} is not valid: ${error.message}`); }
+    // a review file of the same name in the project's own data folder would hide the one from the PR
+    const own = path.join(DATA, found.name);
+    if (fs.existsSync(own)) {
+      let same = false;
+      try { same = JSON.stringify(JSON.parse(fs.readFileSync(own, 'utf8'))) === JSON.stringify(found.data); } catch { /* not valid JSON: different */ }
+      if (!same) throw new OpenError(`${path.relative(config.projectRoot, own)} already exists in your data folder with different content and would hide the review file of PR #${args[0]}. Rename or remove it, then run open again.`);
+    }
+    fs.mkdirSync(OPENED, { recursive: true });
+    const file = path.join(OPENED, found.name);
+    const page = `${found.name.replace(/\.json$/, '')}.html`;
+    const existing = await runningServer(config);
+    const hadFile = fs.existsSync(file);
+    let since = Date.now();
+    fs.writeFileSync(file, JSON.stringify(found.data, null, 2));
+    // the page counts only when the server built it after the file was written (an older page is stale)
+    const waitForPage = async (port) => {
+      for (let i = 0; i < 300; i++) {
+        const built = fs.statSync(path.join(SITE, page), { throwIfNoEntry: false });
+        if (built && built.mtimeMs >= since) { try { if ((await fetch(`http://127.0.0.1:${port}/${page}`)).status === 200) return true; } catch { /* not yet */ } }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    if (existing) {
+      // a server that is not ours stays as it is: we only hand it the page and leave (FR-026)
+      if (!(await waitForPage(existing.port))) fail(`the running server (PID ${existing.pid}) did not build the page of PR #${args[0]}`);
+      const url = `http://127.0.0.1:${existing.port}/${page}`;
+      ok(`using the existing server (PID ${existing.pid}, port ${existing.port}): ${url}`);
+      openBrowser(url);
+    } else {
+      const handle = await startServer({ port: config.port, autoPort: true, log: () => {}, onStop: () => { if (!hadFile) fs.rmSync(file, { force: true }); } });
+      const url = `http://127.0.0.1:${handle.port}/${page}`;
+      ok(url);
+      ok('Nhấn Ctrl+C để dừng');
+      openBrowser(url);
+      const quit = () => { handle.stop('signal'); process.exit(0); };
+      process.once('SIGINT', quit); process.once('SIGTERM', quit);
+      await new Promise(() => {});
+    }
+  } catch (error) { fail(error instanceof OpenError ? error.message : error.message.split('\n')[0], error.exitCode ?? 1); }
+}
 else if (cmd === 'serve') {
-  const port = Number(args[0] || config.port);
-  const clients = new Set();
-  const rebuild = () => { try { buildAll(); clients.forEach((res) => res.write('data: r\n\n')); console.log('rebuilt', new Date().toLocaleTimeString()); } catch (error) { console.error(error.message); } };
-  rebuild();
-  let timer; fs.watch(DATA, () => { clearTimeout(timer); timer = setTimeout(rebuild, 300); });
-  const knownPr = (repo, pr) => lookupData(repo, pr) !== null;
-  const plain = (res, code, text) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(text); };
-  const handle = (req, res) => {
-    if (req.method === 'POST' && req.url === '/__ask') {
-      const json = (code, body) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
-      const origin = req.headers.origin;
-      if (!isAllowedOrigin(origin, port, config.allowedOrigins)) return json(403, { error: 'invalid origin' });
-      let raw = '';
-      req.on('data', (chunk) => { raw += chunk; if (raw.length > 200000) req.destroy(); });
-      req.on('end', async () => {
-        try {
-          const { repo, pr, path: filePath, question, history } = JSON.parse(raw);
-          if (!knownPr(repo, pr)) return json(403, { error: 'PR is not in the data directory' });
-          if (typeof question !== 'string' || !question.trim() || question.length > 4000) return json(400, { error: 'invalid question' });
-          json(200, { answer: await askAbout({ repo, pr, filePath, question, history: Array.isArray(history) ? history : [] }) });
-        } catch (error) { json(500, { error: error.message }); }
-      });
-      return;
-    }
-    if (req.url === '/__reload') { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); clients.add(res); req.on('close', () => clients.delete(res)); return; }
-    if (req.url.startsWith('/__file')) {
-      const query = new URL(req.url, 'http://x').searchParams;
-      const repo = query.get('repo'), pr = query.get('pr'), filePath = query.get('path');
-      if (!knownPr(repo, pr)) return plain(res, 403, 'PR is not in the data directory');
-      let view;
-      try { view = fileView(repo, pr, filePath); }
-      catch (error) { return plain(res, 500, error.message); }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(view);
-    }
-    let name;
-    try { name = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html'; }
-    catch { return plain(res, 400, 'bad request'); }
-    const file = path.join(SITE, path.basename(name));
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return plain(res, 404, 'not found');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(file));
-  };
-  http.createServer((req, res) => {
-    if (!isAllowedHost(req.headers.host, port, config.allowedOrigins)) return plain(res, 403, 'this host is not allowed; to open the pages through a proxy, add its origin to "allowedOrigins"');
-    // one bad request must not stop the server
-    try { handle(req, res); }
-    catch (error) { console.error(error.message); if (!res.headersSent) plain(res, 500, 'internal error'); else res.end(); }
-  }).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}  (watching ${path.relative(config.projectRoot, DATA) || '.'}/*.json)`));
+  const { startServer } = await import('../server.mjs');
+  const idle = args.includes('--idle') ? Number(flagValue('--idle')) : 0;
+  const portArg = args.find((arg) => /^\d+$/.test(arg));
+  const existing = await runningServer(config);
+  if (existing) fail(`a server of this project is already running (PID ${existing.pid}, port ${existing.port}); stop it with: realizepr stop`);
+  const handle = await startServer({ port: Number(portArg || config.port), idleMinutes: idle, onStop: () => process.exit(0) });
+  const quit = () => handle.stop('signal');
+  process.once('SIGINT', quit); process.once('SIGTERM', quit);
 } else fail(`unknown command: ${cmd}\n\n${USAGE}`);

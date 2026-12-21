@@ -12,7 +12,7 @@ test('help exits 0 and names the tool', () => {
 
 test('init creates the config and data folders', () => {
   const projectDir = makeTempDir();
-  const result = runHub(['init', '--language', 'en'], { cwd: projectDir });
+  const result = runHub(['init', '--config-only', '--language', 'en'], { cwd: projectDir });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(fs.existsSync(path.join(projectDir, 'realizepr.config.json')));
   assert.ok(fs.existsSync(path.join(projectDir, '.realizepr', 'data')));
@@ -21,7 +21,7 @@ test('init creates the config and data folders', () => {
 test('scaffold from a git branch writes a stub, and check on the unfilled stub exits 2', () => {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir();
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   allowRepoPath(projectDir, repoDir);
   const scaffoldResult = runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   assert.equal(scaffoldResult.status, 0, scaffoldResult.stderr);

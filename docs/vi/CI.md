@@ -28,7 +28,11 @@ Không nhắc với PR nháp (draft), PR từ fork hoặc PR do bot mở. Muốn
 
 Để agent của tác giả viết file ngay khi PR được mở, xem "Tự động hoá với agent" trong [ADOPTING.md](ADOPTING.md).
 
-Workflow cài từ trước sẽ không nhắc: chạy lại `realizepr init --ci` (kèm `--publisher` bạn đang dùng) để cập nhật. Lệnh này ghi đè `.github/workflows/realizepr.yml`.
+Workflow cài từ trước sẽ không nhắc: chạy lại `realizepr init --ci` (kèm `--publisher` bạn đang dùng) để cập nhật. Bản cập nhật giữ lại workflow bạn đã sửa và cho biết nó khác bao nhiêu; xem "Cập nhật và gỡ cài đặt" trong `ADOPTING.md`.
+
+### Bắt buộc có trang
+
+Mặc định trang là tuỳ chọn và check luôn xanh. Muốn bắt buộc, thêm `"ci": { "requirePage": true }` vào `realizepr.config.json` (mặc định `false`). Khi đó PR chưa có trang nhận comment "Review page required" và check đỏ kèm hướng dẫn tạo trang. PR nháp, PR từ fork và PR của bot vẫn được bỏ qua. CI đọc thiết lập này từ nhánh gốc nên PR không tự tắt được bằng cách sửa config của mình. Giá trị phải là `true` hoặc `false`; giá trị khác làm build dừng và nêu tên trường.
 
 ## Các cách đăng trang
 

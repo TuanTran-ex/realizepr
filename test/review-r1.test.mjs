@@ -11,7 +11,7 @@ import { repoRoot, runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from '.
 function makeProject() {
   const repoDir = makeTempGitRepo();
   const projectDir = makeTempDir('realizepr-r1-');
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   allowRepoPath(projectDir, repoDir);
   runHub(['scaffold', 'demo', '1', '--base', 'HEAD~1', '--path', repoDir], { cwd: projectDir });
   return { projectDir, repoDir, dataDir: path.join(projectDir, '.realizepr', 'data'), siteDir: path.join(projectDir, '.realizepr', 'site') };
@@ -50,7 +50,7 @@ test('L2: the total cap accumulates across files', () => {
 test('L2: a partial static config keeps the other default', () => {
   const projectDir = makeTempDir();
   fs.writeFileSync(path.join(projectDir, 'realizepr.config.json'), JSON.stringify({ static: { embedMaxKbTotal: 2 } }));
-  assert.deepEqual(loadConfig(projectDir).static, { embedMaxKbPerFile: 200, embedMaxKbTotal: 2, embedMaxKbPage: 5120 });
+  assert.deepEqual(loadConfig(projectDir).static, { embedMaxKbPerFile: 200, embedMaxKbTotal: 2 });
 });
 
 function writePackage(projectDir, name, exportsField) {
@@ -134,7 +134,8 @@ test('a failing onBuilt listener does not stop the others', () => {
 
 test('the cloudflare deploy uploads only the review page, not a site folder of the repository', () => {
   const projectDir = makeTempDir();
-  runHub(['init', '--ci', '--publisher', 'cloudflare'], { cwd: projectDir });
+  execFileSync('git', ['init', '-q', projectDir]); // an install needs a git repository
+  runHub(['init', '--yes', '--ci', '--publisher', 'cloudflare', '--confirm-public'], { cwd: projectDir });
   const workflow = read(projectDir, '.github', 'workflows', 'realizepr.yml');
   const script = workflow.split('- name: Deploy to Cloudflare Pages')[1].split('run: |\n')[1].split('\n      - name:')[0]
     .replace(/^ {10}/gm, '').replaceAll('${{ vars.CLOUDFLARE_PAGES_PROJECT }}', 'team').replaceAll('${{ github.event.pull_request.number }}', '12');

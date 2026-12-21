@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { isAllowedHost, isAllowedOrigin } from '../server-guard.mjs';
 import { init, fetchPr, renderReview, renderIndex, askAbout } from '../src.mjs';
-import { repoRoot, binHubPath, runHub, makeTempDir, makeTempGitRepo, allowRepoPath } from './helpers.mjs';
+import { repoRoot, binHubPath, runHub, makeTempDir, makeTempGitRepo, allowRepoPath, acceptChat } from './helpers.mjs';
 
 const dataDirOf = (projectDir) => path.join(projectDir, '.realizepr', 'data');
 const writeData = (projectDir, name, data) => fs.writeFileSync(path.join(dataDirOf(projectDir), name), JSON.stringify(data));
@@ -17,7 +17,7 @@ const gitData = (overrides) => ({ repo: 'demo', pr: 1, source: 'git', base: 'HEA
 // a project that is itself a git repository with two commits
 function makeRepoProject() {
   const projectDir = makeTempGitRepo();
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   return projectDir;
 }
 
@@ -245,6 +245,7 @@ function configure(projectDir, overrides) {
 test('a chat command that exits without reading the prompt is reported as an error, not a crash', async () => {
   const projectDir = makeRepoProject();
   configure(projectDir, { chat: { enabled: true, command: '/bin/false', args: [] } });
+  acceptChat(projectDir, '/bin/false');
   writeData(projectDir, 'demo-1.json', gitData({}));
   init(projectDir);
   // far larger than any pipe buffer, so writing it to a command that has exited always fails

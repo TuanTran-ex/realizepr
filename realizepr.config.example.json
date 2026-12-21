@@ -6,7 +6,9 @@
   "port": 4173,
   "allowedOrigins": [],
   "allowedRepoPaths": [],
-  "ci": { "remindMissing": true },
+  "ci": { "remindMissing": true, "requirePage": false },
   "agent": { "prCommands": ["gh pr create"] },
+  "server": { "idleMinutes": 30 },
+  "priority": { "weights": { "lines": 1, "path": 1, "tests": 1, "imports": 1, "flag": 1 } },
   "chat": { "enabled": true, "command": "claude", "model": "haiku" }
 }

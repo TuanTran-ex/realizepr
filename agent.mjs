@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { loadConfig, DEFAULTS } from './config.mjs';
+import { decideOwned, readIfExists, applyChanges, willWrite, readStamp, sha, lineDiff } from './install.mjs';
 
 export const HOOK_COMMAND = 'command -v realizepr >/dev/null 2>&1 && realizepr agent-hook || true';
 const BLOCK_START = '<!-- realizepr:start -->';
@@ -64,47 +65,119 @@ export function mergeHookSettings(existingText, fileName = CLAUDE_SETTINGS) {
   return { text: JSON.stringify({ ...settings, hooks: { ...hooks, PostToolUse: [...postToolUse, ourEntry] } }, null, 2) + '\n', changed: true };
 }
 
-function isIgnored(projectRoot, file) {
+export function isIgnored(projectRoot, file) {
   try { execFileSync('git', ['-C', projectRoot, 'check-ignore', '-q', '--', file], { stdio: 'ignore' }); return true; }
   catch { return false; } // not ignored, or not a git repository
 }
 
-export function installAgentFiles({ projectRoot, toolRoot, dataDir, tools = AGENT_TOOLS }) {
-  const written = [], kept = [], problems = [];
+const isOurHook = (hook) => String(hook?.command).includes('realizepr agent-hook');
+
+// What the agent part would write, without writing it. Each change: { file, status: new|update|same|kept, text }.
+export function planAgentFiles({ projectRoot, toolRoot, dataDir, tools = AGENT_TOOLS }) {
+  const changes = [], problems = [];
   const dataFolder = path.relative(projectRoot, dataDir).split(path.sep).join('/') || '.';
   const template = (name) => fs.readFileSync(path.join(toolRoot, 'agent', name), 'utf8').replaceAll('__DATA_DIR__', dataFolder);
-  const current = (file) => fs.existsSync(path.join(projectRoot, file)) ? fs.readFileSync(path.join(projectRoot, file), 'utf8') : null;
-  const save = (file, text) => {
-    if (current(file) === text) return;
-    fs.mkdirSync(path.dirname(path.join(projectRoot, file)), { recursive: true });
-    fs.writeFileSync(path.join(projectRoot, file), text);
-    written.push(file);
-  };
-
-  // A file we own that the team has edited is theirs: only write it when missing.
-  const saveOwn = (file, text) => {
-    if (current(file) === null) save(file, text);
-    else if (current(file) !== text) kept.push(file);
-  };
+  const add = (change) => { if (!changes.some((existing) => existing.file === change.file)) changes.push({ part: 'agent', ...change }); };
   const chosen = tools.map((name) => TOOL_FILES[name]);
   const skillFiles = [...new Set(chosen.map((tool) => tool.skill))];
   const hooks = chosen.map((tool) => tool.hook).filter(Boolean);
 
+  // a skill file is ours until the team edits it (marker and hash); an edited one is theirs and stays
   const skill = template('SKILL.md');
-  for (const file of skillFiles) saveOwn(file, skill);
+  for (const file of skillFiles) add(decideOwned({ file, current: readIfExists(projectRoot, file), body: skill, style: 'html' }));
 
-  const agents = upsertBlock(current(AGENTS_FILE) ?? '', template('agents-block.md'));
-  if (agents.error) problems.push(agents.error); else save(AGENTS_FILE, agents.text);
+  const currentAgents = readIfExists(projectRoot, AGENTS_FILE);
+  const agents = upsertBlock(currentAgents ?? '', template('agents-block.md'));
+  if (agents.error) problems.push(agents.error);
+  else add({ file: AGENTS_FILE, status: currentAgents === null ? 'new' : agents.text === currentAgents ? 'same' : 'update', text: agents.text });
 
   for (const hook of hooks) {
-    if (hook.own) { saveOwn(hook.file, JSON.stringify(hook.own, null, 2) + '\n'); continue; }
-    const merged = mergeHookSettings(current(hook.file), hook.file);
-    if (merged.error) problems.push(merged.error); else if (merged.changed) save(hook.file, merged.text);
+    const current = readIfExists(projectRoot, hook.file);
+    if (hook.own) {
+      // plain JSON has no room for a marker: ours only while it equals our text
+      const text = JSON.stringify(hook.own, null, 2) + '\n';
+      add({ file: hook.file, status: current === null ? 'new' : current === text ? 'same' : 'kept', text: current ?? text, ...(current !== null && current !== text ? { diff: lineDiff(text, current) } : {}) });
+      continue;
+    }
+    const merged = mergeHookSettings(current, hook.file);
+    if (merged.error) problems.push(merged.error);
+    else add({ file: hook.file, status: merged.changed ? (current === null ? 'new' : 'update') : 'same', text: merged.text });
   }
 
   const installed = [...skillFiles, AGENTS_FILE, ...hooks.map((hook) => hook.file), `${dataFolder}/example.json`];
-  const ignored = installed.filter((file) => isIgnored(projectRoot, file));
-  return { written, kept, problems, ignored, hasHooks: hooks.length > 0 };
+  return { changes, problems, installed, hasHooks: hooks.length > 0 };
+}
+
+// Plans and writes the agent part; the shape of the answer is what `init --agent` reports.
+export function installAgentFiles(options) {
+  const plan = planAgentFiles(options);
+  applyChanges(options.projectRoot, plan.changes);
+  return {
+    written: willWrite(plan.changes).map((change) => change.file),
+    kept: plan.changes.filter((change) => change.status === 'kept').map((change) => change.file),
+    problems: plan.problems,
+    ignored: plan.installed.filter((file) => isIgnored(options.projectRoot, file)),
+    hasHooks: plan.hasHooks,
+  };
+}
+
+// What `uninstall` would do with the agent part: remove our files, our hook entries and our AGENTS.md block.
+export function planAgentRemoval({ projectRoot, toolRoot, dataDir, removeEdited = false }) {
+  const changes = [], problems = [];
+  const add = (change) => changes.push({ part: 'agent', ...change });
+  const dataFolder = path.relative(projectRoot, dataDir).split(path.sep).join('/') || '.';
+  const skillBody = fs.readFileSync(path.join(toolRoot, 'agent', 'SKILL.md'), 'utf8').replaceAll('__DATA_DIR__', dataFolder);
+  const unedited = (current) => { const stamp = readStamp(current); return stamp ? sha(stamp.body) === stamp.hash : current === skillBody; };
+
+  for (const file of [...new Set(Object.values(TOOL_FILES).map((tool) => tool.skill))]) {
+    const current = readIfExists(projectRoot, file);
+    if (current === null) continue;
+    add(unedited(current) || removeEdited ? { file, status: 'remove' } : { file, status: 'kept', why: 'edited' });
+  }
+
+  const agentsText = readIfExists(projectRoot, AGENTS_FILE);
+  if (agentsText !== null && agentsText.includes(BLOCK_START)) {
+    const start = agentsText.indexOf(BLOCK_START), end = agentsText.indexOf(BLOCK_END);
+    if (end < start) problems.push(`${AGENTS_FILE}: the realizepr start and end markers do not pair up; fix them, then run again`);
+    else {
+      const before = agentsText.slice(0, start), after = agentsText.slice(end + BLOCK_END.length);
+      const rest = after.trim() === '' ? (before.trim() ? before.replace(/\s+$/, '') + (agentsText.includes('\r\n') ? '\r\n' : '\n') : '') : before + after.replace(/^(\r?\n)+/, '');
+      add(rest.trim() === '' ? { file: AGENTS_FILE, status: 'remove', note: 'block' } : { file: AGENTS_FILE, status: 'edit', text: rest, note: 'block' });
+    }
+  }
+
+  const hookFiles = new Set(Object.values(TOOL_FILES).map((tool) => tool.hook).filter(Boolean).map((hook) => hook.file));
+  for (const file of hookFiles) {
+    const current = readIfExists(projectRoot, file);
+    if (current === null) continue;
+    const own = Object.values(TOOL_FILES).find((tool) => tool.hook?.file === file)?.hook.own;
+    if (own) { add(current === JSON.stringify(own, null, 2) + '\n' || removeEdited ? { file, status: 'remove' } : { file, status: 'kept', why: 'edited' }); continue; }
+    let settings;
+    try { settings = JSON.parse(current); } catch { if (current.includes('realizepr agent-hook')) problems.push(`${file}: not valid JSON, cannot remove the realizepr hook; remove it by hand`); continue; }
+    const result = removeHookEntries(settings);
+    if (!result.changed) continue;
+    add(Object.keys(result.settings).length ? { file, status: 'edit', text: JSON.stringify(result.settings, null, 2) + '\n', note: 'hook' } : { file, status: 'remove', note: 'hook' });
+  }
+  return { changes, problems };
+}
+
+// Takes our PostToolUse entries out of a settings object; empty containers it leaves behind are dropped too.
+export function removeHookEntries(settings) {
+  if (!isPlainObject(settings) || !isPlainObject(settings.hooks) || !Array.isArray(settings.hooks.PostToolUse)) return { settings, changed: false };
+  const kept = [];
+  let changed = false;
+  for (const entry of settings.hooks.PostToolUse) {
+    if (!Array.isArray(entry?.hooks) || !entry.hooks.some(isOurHook)) { kept.push(entry); continue; }
+    changed = true;
+    const others = entry.hooks.filter((hook) => !isOurHook(hook));
+    if (others.length) kept.push({ ...entry, hooks: others });
+  }
+  if (!changed) return { settings, changed: false };
+  const hooks = { ...settings.hooks };
+  if (kept.length) hooks.PostToolUse = kept; else delete hooks.PostToolUse;
+  const next = { ...settings };
+  if (Object.keys(hooks).length) next.hooks = hooks; else delete next.hooks;
+  return { settings: next, changed: true };
 }
 
 // The last link wins: command output may quote other pull requests before the new one.

@@ -5,34 +5,40 @@ Một bản cài realizepr dùng được cho nhiều repository. Mỗi dự án
 ## 1. Thêm vào một dự án (khoảng hai phút)
 
 ```bash
-cd your-project
-realizepr init --language vi       # dùng mã có sẵn (en, vi) hoặc mã của bạn, xem "Ngôn ngữ"
+cd your-project                    # một git repository
+realizepr init --language vi       # hiện danh sách file, hỏi một lần rồi mới ghi (thêm --yes trong script)
 realizepr doctor                   # những chỗ cần sửa được liệt kê kèm gợi ý
 ```
 
-`init` tạo ra:
+Mặc định `init` cài tất cả và không ghi gì trước khi bạn xác nhận. Lệnh in danh sách file sẽ tạo hoặc sửa, nhắc rằng workflow và hook chạy trên máy của mọi người mở PR hoặc dùng công cụ AI trong repository, rồi hỏi một lần. Trả lời `n` thì không có gì thay đổi. Chạy ngoài git repository thì dừng và không ghi gì. Trên repository sạch, cả quá trình cài mất xa dưới năm phút.
 
 | Đường dẫn | Dùng để |
 |---|---|
 | `realizepr.config.json` | Cấu hình của dự án này (ngôn ngữ, thư mục, cổng, chat). |
 | `.realizepr/data/` | Mỗi PR một file JSON. Commit thư mục này nếu muốn quản lý phiên bản các bản review. |
 | `.realizepr/example-pr.json` | Một ví dụ đã điền sẵn để chép theo. |
-| `.realizepr/.gitignore` | Bỏ qua `site/` và `cache/` (được sinh ra tự động). |
+| `.realizepr/.gitignore` | Bỏ qua `site/`, `cache/`, `local.json` và `server.json` (tự sinh hoặc của riêng từng người). |
+| `.github/workflows/realizepr.yml` | Workflow CI (`--ci` riêng chỉ cài phần này). |
+| file agent | Skill, khối trong `AGENTS.md` và hook (`--agent` riêng chỉ cài phần này, xem bên dưới). |
 
-Sau đó dán đoạn mẫu mà `init` in ra vào `AGENTS.md` của dự án (hoặc `CLAUDE.md`, file hướng dẫn của Copilot, v.v.) để agent tạo trang review sau khi mở PR:
+`realizepr init --config-only` chỉ ghi config và các thư mục cục bộ: không có gì chạy, nên không hỏi và chạy được ngoài git. Lệnh in một đoạn mẫu để dán vào `AGENTS.md` cho agent tạo trang sau khi mở PR (cài đầy đủ làm việc này giúp bạn).
 
-```markdown
-## Review page
-After opening a PR: read AUTHORING.md of realizepr, run `realizepr scaffold <owner/repo> <pr>`,
-fill .realizepr/data/<repo>-<pr>.json, run `realizepr check <owner/repo> <pr>` (must exit 0),
-then `realizepr up` and give the user the page link.
+Thiếu `gh` (hoặc chưa đăng nhập) thì phần còn lại vẫn được cài, và kết quả nêu rõ việc nào cần nó (`open`, `scaffold <owner/repo> <pr>`, kiểm tra repo public/private cho publisher công khai) cùng cách khắc phục: cài từ https://cli.github.com rồi `gh auth login`. Cuối lệnh `init` còn nhắc dữ liệu chat gửi đi: code của PR tới AI bạn chọn, chỉ sau khi bạn đồng ý trên trang; tắt chat bằng `"chat": { "enabled": false }`.
+
+### Cập nhật và gỡ cài đặt
+
+Chạy lại `realizepr init` để cập nhật. Mỗi file do công cụ ghi bắt đầu bằng dòng `realizepr:managed sha256=...` (khối trong `AGENTS.md` nằm giữa marker `realizepr`, hook được nhận ra qua lệnh của nó). Hash còn khớp thì file là của công cụ và được cập nhật; nếu bạn đã sửa thì giữ nguyên và danh sách cho biết khác bao nhiêu (`giữ ... +2 -4 dòng`). File từ bản cũ không có marker cũng được giữ, trừ khi trùng đúng nội dung hiện tại. Muốn lấy bản mới của file đã giữ, hãy xoá file rồi chạy lại `init`.
+
+```bash
+realizepr uninstall                # liệt kê file, hook và khối AGENTS.md, hỏi một lần rồi gỡ
+realizepr uninstall --ci           # chỉ workflow (hoặc --agent chỉ file agent)
 ```
 
-(Đoạn này giữ tiếng Anh vì nó dành cho agent đọc.)
+`uninstall` chỉ gỡ những gì công cụ đã ghi, không để hook hay workflow chạy ngầm, và không đụng file khác: config, dữ liệu `.realizepr/`, phần còn lại của `AGENTS.md` và file settings đều được giữ. File bạn đã sửa cũng được giữ, trừ khi thêm `--remove-edited`. Có `--yes` thì không hỏi.
 
 ### Tự động hoá với agent
 
-`realizepr init --agent` (thêm `--ci` nếu muốn cả workflow) làm luôn việc dán cho bạn, cho Claude Code, Codex, GitHub Copilot và Antigravity. Nếu chỉ muốn cài một vài công cụ, hãy nêu tên: `realizepr init --agents codex,copilot` (các tên: `claude`, `codex`, `copilot`, `antigravity`).
+`realizepr init --agent` (`init` mặc định đã gồm phần này) làm luôn việc dán cho bạn, cho Claude Code, Codex, GitHub Copilot và Antigravity. Nếu chỉ muốn cài một vài công cụ, hãy nêu tên: `realizepr init --agents codex,copilot` (các tên: `claude`, `codex`, `copilot`, `antigravity`).
 
 | Công cụ | Skill (các bước viết trang) | Nhắc ngay sau khi mở PR |
 |---|---|---|
@@ -85,7 +91,30 @@ Ngăn chat của từng file gọi một lệnh bên ngoài. Mặc định là C
 "chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
 ```
 
-Đặt `"enabled": false` để bỏ hẳn ngăn chat (không dùng AI, không gửi gì tới dịch vụ chat).
+Đặt `"enabled": false` để bỏ hẳn ngăn chat (không dùng AI, không gửi gì tới dịch vụ chat). Công tắc này thắng mọi lựa chọn cá nhân: chat bị ẩn với tất cả mọi người.
+
+Nhà cung cấp dựng sẵn là `claude`. Muốn thêm nhà cung cấp khác, khai báo CLI của nó trong `chat.custom` (`{ "command": "my-ai", "args": [] }`); bộ chọn sẽ liệt kê cả hai. Nhà cung cấp luôn được gọi qua CLI của họ; realizepr không lưu API key.
+
+**Xác nhận.** Lần đầu một người hỏi AI trong project, trang hiện lệnh đầy đủ sẽ chạy, nhà cung cấp, dữ liệu gửi đi (nội dung file và diff của nó) và cách tắt chat, và không gửi gì cho tới khi người đó đồng ý. Lựa chọn được lưu trong `.realizepr/local.json`, theo từng người, không commit (`realizepr init` thêm file này vào `.realizepr/.gitignore` cùng `cache/`, `site/` và `server.json`). Nếu lệnh trong config đổi sau đó, trang hỏi lại. Từ chối thì không gửi gì và có thể xem lại thông báo ngay trên trang.
+
+## Xem một PR trên máy của bạn
+
+- `realizepr open <pr>` lấy file review và diff của PR qua `gh` (không checkout nhánh PR, thư mục làm việc của bạn không đổi), dựng trang bằng config và plugin của project **của bạn**, chạy server ở `127.0.0.1`, in địa chỉ và dòng "Nhấn Ctrl+C để dừng", rồi mở trình duyệt. Ctrl+C tắt server và xoá những gì đã lấy về.
+- Nếu server của cùng project đang chạy (`up` hoặc một `open` khác), `open` đưa trang cho server đó, in PID và địa chỉ rồi thoát; nó không bao giờ tắt server mà nó không khởi động.
+- `open` dừng với thông báo rõ khi PR chưa có file review (kèm cách tạo), `gh` chưa đăng nhập hoặc không có quyền, số PR không thuộc repo, hoặc bạn đang ngoài project dùng realizepr.
+- `realizepr up` chạy server nền cho agent và tự động hoá. Nó in `started` hoặc `already running` kèm PID, `realizepr status` hiện PID, cổng và project, `realizepr stop` tắt đúng server đó, và nó tự tắt sau `server.idleMinutes` (mặc định 30) không có request. Trạng thái nằm ở `.realizepr/server.json`, không commit.
+- Server chỉ lắng nghe `127.0.0.1` và từ chối request có host hoặc origin ngoài danh sách cho phép (`allowedOrigins`).
+
+## Thống kê sử dụng
+
+`realizepr stats` cho biết các trang review có được viết hay không. Lệnh hỏi `gh` các PR tạo trong 30 ngày gần nhất (tối đa 500; đổi bằng `--since 2026-12-01` và `--limit 200`) rồi in số PR, số PR có đổi một file `*.json` trong thư mục dữ liệu của bạn, và tỉ lệ.
+
+```bash
+realizepr stats
+realizepr stats --since 2026-12-01 --limit 200
+```
+
+Lệnh chỉ chạy một truy vấn `gh`, không ghi và không gửi gì đi: số liệu tính ngay trên máy bạn. Không có PR trong kỳ thì in "không có dữ liệu"; chạm giới hạn thì in "kết quả chưa đầy đủ" kèm cách thu hẹp kỳ; thiếu `gh` hoặc chưa đăng nhập thì dừng và nói cách sửa. Lệnh chỉ đo việc dùng, không đo reviewer có hiểu hơn hay không.
 
 ## 5. Giới hạn hiện tại
 
@@ -94,6 +123,7 @@ Ngăn chat của từng file gọi một lệnh bên ngoài. Mặc định là C
 | Nguồn diff | PR trên GitHub qua `gh`, hoặc bất kỳ bản clone git nào trên máy (xem "Không dùng GitHub"). Chưa đọc được thông tin PR của GitLab/Bitbucket; hãy review nhánh bằng nguồn git. |
 | Tab quan hệ file | Đường nối import được phân tích cho TypeScript/JavaScript/Vue, Python, Dart và Go. Ngôn ngữ khác chỉ hiện cây thư mục và các `relations` bạn khai báo tay. Việc khớp dựa trên đuôi đường dẫn, nên monorepo có hai file cùng đường dẫn module có thể bị nối nhầm. |
 | Server local | `realizepr serve` chỉ phục vụ trang trên 127.0.0.1. Muốn chia sẻ với team qua CI, xem [CI.md](CI.md). |
+| Hệ điều hành | Linux và macOS (Node 20+) được hỗ trợ và test trong CI. Windows chỉ chạy qua WSL, mức thử nghiệm (chưa thử). Hỗ trợ theo khả năng (best effort). |
 | Ngôn ngữ có sẵn | `en`, `vi`. Ngôn ngữ khác chỉ cần sao chép và dịch. |
 
 ## 6. Không dùng GitHub (nguồn git)

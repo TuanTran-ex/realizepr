@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HOOK_COMMAND, AGENT_TOOLS, parseAgentList } from '../agent.mjs';
-import { runHub, makeTempDir } from './helpers.mjs';
+import { runHub, makeTempDir as makePlainDir } from './helpers.mjs';
+// an install needs a git repository (FR-017)
+const makeTempDir = (prefix) => { const dir = makePlainDir(prefix); execFileSync('git', ['init', '-q', dir]); return dir; };
 
 const CLAUDE_SKILL = '.claude/skills/realizepr-review-page/SKILL.md';
 const SHARED_SKILL = '.agents/skills/realizepr-review-page/SKILL.md';
@@ -21,7 +23,7 @@ function write(dir, file, text) {
   fs.writeFileSync(path.join(dir, file), text);
 }
 const newDir = () => makeTempDir('realizepr-multi-');
-const init = (projectDir, ...args) => runHub(['init', ...args], { cwd: projectDir });
+const init = (projectDir, ...args) => runHub(['init', '--yes', ...args], { cwd: projectDir });
 
 test('the supported tools', () => {
   assert.deepEqual(AGENT_TOOLS, ['claude', 'codex', 'copilot', 'antigravity']);
@@ -69,7 +71,7 @@ test('an unknown or empty tool list exits 2 and writes nothing', () => {
     const result = init(projectDir, ...args);
     assert.equal(result.status, 2, args.join(' '));
     for (const name of AGENT_TOOLS) assert.ok(result.stderr.includes(name), name);
-    assert.deepEqual(fs.readdirSync(projectDir), []);
+    assert.deepEqual(fs.readdirSync(projectDir).filter((name) => name !== '.git'), []);
   }
 });
 

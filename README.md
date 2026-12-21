@@ -14,7 +14,7 @@ One small JSON file per PR describes the review. The tool fetches the diff, stat
 
 ```bash
 cd your-project
-realizepr init                 # or: init --language vi
+realizepr init                 # shows the files, asks once; or: init --language vi
 realizepr doctor               # checks node, gh, chat command
 realizepr scaffold your-org/your-repo 12
 # fill .realizepr/data/your-repo-12.json (see AUTHORING.md)
@@ -22,20 +22,24 @@ realizepr check your-org/your-repo 12
 realizepr up                   # http://127.0.0.1:4173/your-repo-12.html
 ```
 
-Until the package is published to npm, get the `realizepr` command with `npm link` inside this repo, or call `node /path/to/realizepr/bin/hub <command>`.
+Install the `realizepr` command with `npm i -g realizepr`. To run from a clone instead, use `npm link` inside the repo, or call `node /path/to/realizepr/bin/hub <command>`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `init [--language <code>]` | Creates `realizepr.config.json`, `.realizepr/` and prints a snippet for your `AGENTS.md`. |
-| `init --ci` / `init --agent` | Also installs the CI workflow / the agent skill, `AGENTS.md` block and hooks (Claude Code, Codex, GitHub Copilot; Antigravity gets the skill only). `--agents <list>` picks tools. |
+| `init [--yes] [--language <code>]` | Installs everything: `realizepr.config.json`, `.realizepr/`, the CI workflow and the agent files. Shows the file list, asks once (`--yes` skips it), writes nothing outside a git repository. Run it again to update; your edits are kept. |
+| `init --ci` / `init --agent` / `init --config-only` | Only the CI workflow / only the agent skill, `AGENTS.md` block and hooks (Claude Code, Codex, GitHub Copilot; Antigravity gets the skill and `AGENTS.md` only) / only the config and local folders. |
+| `uninstall [--ci\|--agent] [--yes]` | Lists and removes the workflow, agent files, hooks and `AGENTS.md` block; your config and review data stay. |
 | `guide` | Prints how to write the data file. |
 | `doctor` | Checks Node, `gh` login, the chat command and shows the active config. |
 | `scaffold <owner/repo> <pr>` | Prints the changed files and creates a stub data file. |
 | `scaffold <name> <n> --base <ref> [--head <ref>] [--path <dir>]` | Same for a local git branch, no GitHub. |
 | `check <owner/repo> <pr>` | Builds one page. Exit 0 only when every code file has a `what` and belongs to a decision. |
 | `build` / `serve [port]` / `up [port]` | Build all pages / build, watch and live-reload / start `serve` in the background. |
+| `open <pr>` | Fetches the PR's review file and diff through `gh` (no checkout), builds the page with your own config, serves it locally and opens your browser. Reuses a server of the same project that is already running. |
+| `status` / `stop` | Show PID, port and start time of the background server of this project / stop exactly that server. |
+| `stats [--since <date>] [--limit <n>]` | Counts the PRs of the last 30 days (500 at most) and how many have a review page, from one `gh` query. Prints on your machine and sends nothing. Says "no data" when there is no PR, and "result incomplete" when the limit is reached. |
 
 ## Configuration
 
@@ -79,11 +83,26 @@ The "Ask AI" drawer on each file runs `chat.command` with `chat.args` (`{model}`
 
 ## Privacy
 
+**No telemetry.** The tool reaches the network through four paths only: `gh`, the AI command you configured (after you agree on the page), your own CI steps, and installing the package from npm. A test fails if the code adds another. The list is in [docs/PRIVACY.md](docs/PRIVACY.md).
+
 Run realizepr only in repositories you trust: the config of a repository chooses commands (`chat.command`, `plugins`) that run on your machine; see [SECURITY.md](SECURITY.md). The local server listens on 127.0.0.1 only. It answers only local hosts (or those in `allowedOrigins`), accepts chat requests only from those origins and only for PRs that have a data file. Diffs are read through `gh`; `scaffold`, `check`, `build` and `serve` write nothing to GitHub. The optional CI workflow does: it comments on the pull request and publishes the page through the publisher you choose (see [docs/CI.md](docs/CI.md)). When chat is on, the file diff and content are sent to whatever `chat.command` talks to.
+
+## Supported platforms and support
+
+| Platform | Level |
+|---|---|
+| Linux, Node 20+ | Supported. Tests run in CI. |
+| macOS, Node 20+ | Supported. Tests run in CI. |
+| Windows through WSL | Experimental: not yet tried (the trial is recorded here when done). Native Windows is not supported. |
+
+Support is best effort from the community: issues and pull requests are read, with no promised answer time. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## More
 
 - [AUTHORING.md](AUTHORING.md): how to write a data file (for people and agents).
+- [docs/PRIORITY.md](docs/PRIORITY.md): how files are scored for the "Read first" list and how to tune the weights.
+- [docs/PRIVACY.md](docs/PRIVACY.md): what leaves your machine, the four network paths.
+- [docs/TESTING.md](docs/TESTING.md): which test covers which requirement.
 - [docs/ADOPTING.md](docs/ADOPTING.md): adopting realizepr in other projects, current limits, roadmap.
 - Vietnamese docs: [docs/vi/](docs/vi/).
 

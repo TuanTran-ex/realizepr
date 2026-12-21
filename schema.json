@@ -1,0 +1,55 @@
+{
+  "$comment": "Review data file (schemaVersion 1). Unknown fields are allowed and kept. Validated by schema.mjs, which understands: type, required, enum, properties, additionalProperties (schema), items, anyOf, minimum.",
+  "type": "object",
+  "required": ["repo", "pr"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "repo": { "type": "string" },
+    "pr": { "type": ["integer", "string"] },
+    "title": { "type": "string" },
+    "source": { "type": "string" },
+    "base": { "type": "string" },
+    "head": { "type": "string" },
+    "repoPath": { "type": "string" },
+    "author": { "type": "string", "enum": ["human", "agent"] },
+    "summary": { "type": "string" },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "verify": { "type": "array", "items": { "type": "string" } },
+    "guide": {
+      "type": "object",
+      "properties": {
+        "glossary": { "type": "array", "items": { "type": "object", "required": ["term", "meaning"], "properties": { "term": { "type": "string" }, "meaning": { "type": "string" } } } },
+        "diagram": { "type": "object" },
+        "beforeAfter": { "type": "object", "properties": { "before": { "type": "string" }, "after": { "type": "string" } } },
+        "reading": { "type": "array", "items": { "type": "string" } },
+        "checks": { "type": "array", "items": { "type": "string" } },
+        "outOfScope": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "why": { "type": "string" },
+          "before": { "type": "string" },
+          "after": { "type": "string" },
+          "ask": { "type": "string" },
+          "files": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                { "type": "string" },
+                { "type": "object", "required": ["match"], "properties": { "match": { "type": "string" }, "what": { "type": "string" }, "look": { "type": "string" }, "flag": { "type": "string" } } }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "relations": { "type": "array", "items": { "type": "array" } },
+    "skip": { "type": "array", "items": { "type": "object", "required": ["match"], "properties": { "match": { "type": "string" }, "reason": { "type": "string" } } } },
+    "notes": { "type": "object", "additionalProperties": { "type": "string" } }
+  }
+}

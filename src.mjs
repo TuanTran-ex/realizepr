@@ -6,15 +6,20 @@ import path from 'node:path';
 import { buildGraph } from './graph.mjs';
 import { loadConfig, CONFIG_NAME } from './config.mjs';
 import { loadStrings, makeT, clientStrings } from './i18n.mjs';
-import { SCHEMA_VERSION, checkSchema, checkPrNumber } from './schema.mjs';
+import { SCHEMA_VERSION, checkReviewFile, checkPrNumber } from './schema.mjs';
 import { registerSource, getSource } from './sources.mjs';
 import { runBuiltListeners } from './plugins.mjs';
+import { chatGate, fullCommand, consentNotice } from './chat.mjs';
+import { scoreFiles, rankFiles, allScoresEqual, collectFlags } from './priority.mjs';
+import { createHash } from 'node:crypto';
 
 // Active config + strings. Re-run init() to switch project (the CLI calls it once at start).
-export let config, ROOT, DATA, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
+export let config, ROOT, DATA, OPENED, SITE, CACHE, t, TEST_RE, CLIENT_STRINGS;
 export function init(startDir = process.cwd()) {
   config = loadConfig(startDir);
   ROOT = config.toolRoot; DATA = config.dataDir; SITE = config.outDir; CACHE = config.cacheDir;
+  // review files fetched by `realizepr open` live in the cache (never committed); the project's own data folder wins on a clash
+  OPENED = path.join(CACHE, 'opened');
   const strings = loadStrings(config);
   t = makeT(strings); CLIENT_STRINGS = clientStrings(strings);
   TEST_RE = new RegExp(config.testPattern);
@@ -33,11 +38,16 @@ const gh = (args) => {
 
 // ---- PR facts (auto, zero tokens). Cached per head commit. ----
 // data file of a review (looked up by repo + pr); null when none
+export function listDataFiles() {
+  const names = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder).filter((file) => file.endsWith('.json')) : []);
+  const own = names(DATA);
+  return [...own, ...names(OPENED).filter((file) => !own.includes(file))].sort();
+}
+export const dataPathOf = (name) => path.join(fs.existsSync(path.join(DATA, name)) || !fs.existsSync(path.join(OPENED, name)) ? DATA : OPENED, name);
+
 export function lookupData(repo, number) {
-  if (!fs.existsSync(DATA)) return null;
-  for (const name of fs.readdirSync(DATA)) {
-    if (!name.endsWith('.json')) continue;
-    try { const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); if (data.repo === repo && String(data.pr) === String(number)) return data; } catch { /* skip */ }
+  for (const name of listDataFiles()) {
+    try { const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8')); if (data.repo === repo && String(data.pr) === String(number)) return data; } catch { /* skip */ }
   }
   return null;
 }
@@ -71,7 +81,8 @@ function fetchGit(data) {
   const files = parseDiff(gitIn(repoPath, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', mergeBase, head]));
   const commits = gitIn(repoPath, ['log', '--format=%H', `${mergeBase}..${head}`]).split('\n').filter(Boolean);
   const title = data.title || gitIn(repoPath, ['log', '-1', '--format=%s', head]).trim();
-  const meta = { number: data.pr, title, url: null, headRefOid: head, baseRefName: baseRef, headRefName: headRef, state: 'LOCAL', commits,
+  const headCommittedAt = gitIn(repoPath, ['log', '-1', '--format=%cI', head]).trim();
+  const meta = { number: data.pr, title, url: null, headRefOid: head, baseRefName: baseRef, headRefName: headRef, state: 'LOCAL', commits, headCommittedAt,
     additions: files.reduce((sum, file) => sum + file.add, 0), deletions: files.reduce((sum, file) => sum + file.del, 0), source: 'git', repoPath };
   return { meta, files };
 }
@@ -79,6 +90,7 @@ function fetchGit(data) {
 function fetchGithub({ repo, number }) {
   const meta = JSON.parse(gh(['pr', 'view', String(number), '--repo', repo, '--json',
     'number,title,url,headRefOid,baseRefName,headRefName,additions,deletions,state,commits']));
+  meta.headCommittedAt = meta.commits?.at(-1)?.committedDate ?? null;
   fs.mkdirSync(CACHE, { recursive: true });
   const cacheFile = path.join(CACHE, `${repo.replace('/', '__')}-${number}-${meta.headRefOid}.diff`);
   let diff;
@@ -201,10 +213,17 @@ export function fileContent(repo, number, filePath) {
   return { meta, file, content: fileContentFor({ repo, meta, file }) };
 }
 
+// the consent notice for the page: full command, provider, data sent and how to turn chat off (FR-012)
+export const chatNotice = () => consentNotice(config, t('chat.system', { language: t('meta.languageName') }));
+
 // ---- ask the configured chat command about one file (default: headless claude CLI, no tools, neutral cwd) ----
 export function askAbout({ repo, pr, filePath, question, history = [] }) {
   const chat = config.chat;
-  if (!chat.enabled) return Promise.reject(new Error(t('err.chatDisabled')));
+  // nothing is sent before this person agreed to the command that will run (FR-012, FR-013)
+  const gate = chatGate(config);
+  if (gate.state === 'disabled') return Promise.reject(new Error(t('err.chatDisabled')));
+  if (gate.state === 'not-configured') return Promise.reject(Object.assign(new Error(t('err.chatNotConfigured')), { code: 'NOT_CONFIGURED' }));
+  if (gate.state !== 'ready') return Promise.reject(Object.assign(new Error(t('err.chatConsent')), { code: 'CONSENT' }));
   const { meta, file, content } = fileContent(repo, pr, filePath);
   const cut = (text, limit) => (text.length > limit ? text.slice(0, limit) + '\n…(truncated)' : text);
   const prompt = [
@@ -217,15 +236,16 @@ export function askAbout({ repo, pr, filePath, question, history = [] }) {
     '--- CURRENT QUESTION ---', question,
   ].join('\n');
   const system = t('chat.system', { language: t('meta.languageName') });
-  const args = chat.args.map((arg) => arg.split('{model}').join(chat.model).split('{system}').join(system));
+  const [command, ...args] = fullCommand(gate.provider, config, system);
   return new Promise((resolve, reject) => {
-    const child = spawn(chat.command, args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error(t('err.chatTimeout'))); }, chat.timeoutSeconds * 1000);
+    const timer = setTimeout(() => { child.kill(); reject(Object.assign(new Error(t('err.chatTimeout', { seconds: chat.timeoutSeconds })), { code: 'TIMEOUT' })); }, chat.timeoutSeconds * 1000);
     child.stdout.on('data', (chunk) => (out += chunk));
     child.stderr.on('data', (chunk) => (err += chunk));
-    child.on('error', (error) => { clearTimeout(timer); reject(error); });
-    child.on('close', (code) => { clearTimeout(timer); code === 0 && out.trim() ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || t('err.chatExit', { command: chat.command, code }))); });
+    // FR-014: a missing command is explained with the fix, not with a raw system error
+    child.on('error', (error) => { clearTimeout(timer); reject(error.code === 'ENOENT' ? Object.assign(new Error(t('err.chatMissing', { command })), { code: 'MISSING' }) : error); });
+    child.on('close', (code) => { clearTimeout(timer); code === 0 && out.trim() ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || t('err.chatExit', { command, code }))); });
     // a command may exit without reading the prompt; its exit code, reported above, says what went wrong
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
@@ -305,31 +325,22 @@ function renderSpecSummary(file) {
   return `<div class="specsum">${head}${rows.length ? `<div class="code"><table>${rows.join('')}</table></div>` : `<p class="note">${t('spec.none')}</p>`}</div>`;
 }
 
-// Set only while a static page is rendered: { repo, meta, usedBytes, markupBytes }.
+// Set only while a static page is rendered: { repo, meta, usedBytes }.
 let staticRender = null;
 const chatEnabled = () => config.chat.enabled && !staticRender;
-
-function countDiff(markup) {
-  if (staticRender) staticRender.markupBytes += Buffer.byteLength(markup);
-  return markup;
-}
 
 function fullViewBox(file) {
   if (!staticRender) return '<div class="fullview"></div>';
   const content = fileContentFor({ repo: staticRender.repo, meta: staticRender.meta, file });
   const bytes = content == null ? 0 : Buffer.byteLength(content);
-  const { embedMaxKbPerFile, embedMaxKbTotal, embedMaxKbPage } = config.static;
-  const tooLargeNote = () => `<p class="note">${t('full.tooLarge', { kb: Math.ceil(bytes / 1024) })}</p>`;
-  let inner;
-  if (content != null && (bytes > embedMaxKbPerFile * 1024 || staticRender.usedBytes + bytes > embedMaxKbTotal * 1024)) inner = tooLargeNote();
-  else {
-    inner = renderFullFile({ meta: staticRender.meta, file, content });
-    const markupBytes = Buffer.byteLength(inner);
-    if (content != null && staticRender.markupBytes + markupBytes > embedMaxKbPage * 1024) inner = tooLargeNote();
-    else { staticRender.usedBytes += bytes; staticRender.markupBytes += markupBytes; }
-  }
+  const { embedMaxKbPerFile, embedMaxKbTotal } = config.static;
+  const tooLarge = content != null && (bytes > embedMaxKbPerFile * 1024 || staticRender.usedBytes + bytes > embedMaxKbTotal * 1024);
+  if (!tooLarge) staticRender.usedBytes += bytes;
+  const inner = tooLarge ? `<p class="note">${t('full.tooLarge', { kb: Math.ceil(bytes / 1024) })}</p>` : renderFullFile({ meta: staticRender.meta, file, content });
   return `<div class="fullview" data-loaded="1">${inner}</div>`;
 }
+
+const fileAnchor = (filePath) => `f-${createHash('sha1').update(filePath).digest('hex').slice(0, 10)}`;
 
 function renderFile(file, info, storageKey) {
   const spec = isTest(file.path);
@@ -338,11 +349,11 @@ function renderFile(file, info, storageKey) {
   const what = spec ? '' : info?.what ? `<span class="what">${esc(info.what)}</span>` : `<span class="what warn">${t('file.noWhat')}</span>`;
   const look = !spec && info?.look ? `<p class="look"><b>${t('file.look')}</b> ${esc(info.look)}</p>` : '';
   const tools = `<div class="ftools">${spec ? `<button class="specbtn">${t('btn.fullDiff')}</button>` : ''}<button class="fvbtn" data-path="${esc(file.path)}">${t('btn.fullFile')}</button>${chatEnabled() ? `<button class="askbtn" data-path="${esc(file.path)}">${t('btn.ask')}</button>` : ''}</div>`;
-  return `<details class="file" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
+  return `<details class="file" id="${fileAnchor(file.path)}" data-path="${esc(file.path)}"${spec ? ' data-spec="1"' : ''}>
   <summary><label class="tick" onclick="event.stopPropagation()"><input type="checkbox" data-k="${esc(storageKey + ':' + file.path)}" aria-label="${t('file.read')}"></label>
     <span class="fmain"><span class="path"><span class="dir">${esc(dir)}</span><b>${esc(name)}</b></span>${what}</span>
     <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b>${spec ? ` <i>${t('file.tagTest')}</i>` : ''}</span></summary>
-  ${look}${spec ? renderSpecSummary(file) : ''}${tools}<div class="dv">${countDiff(renderDiff(file))}</div>${fullViewBox(file)}</details>`;
+  ${look}${spec ? renderSpecSummary(file) : ''}${tools}<div class="dv">${renderDiff(file)}</div>${fullViewBox(file)}</details>`;
 }
 
 // ---- review guide: reading order, checks, auto-laid-out diagram ----
@@ -430,12 +441,41 @@ function renderGuide(guide) {
   ${guide.outOfScope?.length ? `<div><h3>${t('guide.outOfScope')}</h3>${list(guide.outOfScope)}</div>` : ''}</section>`;
 }
 
-export function renderReview(data, pr, options = {}) {
-  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0, markupBytes: 0 } : null;
-  try { return renderReviewPage(data, pr); } finally { staticRender = null; }
+// When the review file was last committed: a CI sidecar "<file>.committed" (the data file is copied there
+// without history), else git history of the file; null when unknown (an uncommitted file counts as fresh).
+export function reviewFileTime(name) {
+  const folder = path.dirname(dataPathOf(name));
+  const sidecar = path.join(folder, `${name}.committed`);
+  try {
+    if (fs.existsSync(sidecar)) { const text = fs.readFileSync(sidecar, 'utf8').trim(); return Number.isNaN(Date.parse(text)) ? null : text; }
+    if (folder !== DATA) return null;
+    const text = execFileSync('git', ['-C', DATA, 'log', '-1', '--format=%cI', '--', name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return text || null;
+  } catch { return null; }
 }
 
-function renderReviewPage(data, pr) {
+// FR-003: two signals, neither ever fails CI. changedFiles without any explanation are listed.
+export function staleness({ headCommittedAt, reviewCommittedAt, unmentioned }) {
+  const head = Date.parse(headCommittedAt), review = Date.parse(reviewCommittedAt);
+  const newerCommit = Number.isFinite(head) && Number.isFinite(review) && head > review;
+  return { stale: newerCommit || unmentioned.length > 0, newerCommit, unmentioned };
+}
+
+function renderReadFirst(scored) {
+  if (!scored.length) return '';
+  const alike = scored.length > 1 && allScoresEqual(scored);
+  const reasonText = (reason) => t(reason.key, reason.vars);
+  const items = scored.map((entry) => `<li${entry.flagged && !alike ? ' class="flagged"' : ''}><a href="#${fileAnchor(entry.path)}" class="goto"><code>${esc(entry.path)}</code></a>${alike || !entry.reasons.length ? '' : ` <span class="why">${entry.reasons.map((reason) => esc(reasonText(reason))).join(' · ')}</span>`}</li>`).join('');
+  return `<section class="card readfirst" id="readfirst"><header>${alike ? '' : `<span class="tag">${t('prio.tag')}</span>`}<h2>${t('prio.title')}</h2></header>
+    <p class="sub">${alike ? t('prio.same') : t('prio.sub')}</p><${alike ? 'ul' : 'ol'} class="prio">${items}</${alike ? 'ul' : 'ol'}></section>`;
+}
+
+export function renderReview(data, pr, options = {}) {
+  staticRender = options.static ? { repo: data.repo, meta: pr.meta, usedBytes: 0 } : null;
+  try { return renderReviewPage(data, pr, options); } finally { staticRender = null; }
+}
+
+function renderReviewPage(data, pr, options = {}) {
   const key = `${data.repo}#${data.pr}`;
   const byPath = new Map(pr.files.map((file) => [file.path, file]));
   const used = new Set();
@@ -475,13 +515,27 @@ function renderReviewPage(data, pr) {
   const restHtml = rest.length ? `<section class="card" data-ungrouped="1"><header><span class="tag">${t('rest.tag')}</span><h2>${t('rest.title', { n: rest.length })}</h2></header>
     <p class="sub">${t('rest.sub')}</p><div class="files">${rest.map((file) => renderFile(file, { what: notes[file.path] }, key)).join('')}</div></section>` : '';
   const skipHtml = skipFiles.length ? `<details class="card skip"><summary><h2 style="display:inline">${t('skip.title', { n: skipFiles.length })}</h2></summary>
-    ${skipFiles.map((file) => `<p><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
+    ${skipFiles.map((file) => `<p id="${fileAnchor(file.path)}"><code>${esc(file.path)}</code> <span class="stat"><b class="a">+${file.add}</b> <b class="d">-${file.del}</b></span> — ${esc(skipReason(file))}</p>`).join('')}</details>` : '';
+
+  // FR-006..FR-008: every file scored by rule, listed highest first with the reason for each
+  const flags = collectFlags(data.decisions, pr.files.map((file) => file.path), (filePath, pattern) => matches(filePath, [pattern]));
+  const scored = rankFiles(scoreFiles({ files: pr.files, weights: config.priority.weights, flags, testRe: TEST_RE }));
+  const readFirstHtml = renderReadFirst(scored);
 
   const total = (data.decisions || []).length;
   const graphFiles = pr.files.filter((file) => !isTest(file.path) && !skipFiles.includes(file));
   const graph = buildGraph({ t, files: graphFiles, decisionOf, titles: (data.decisions || []).map((d) => d.title),
     whatOf: new Map([...infoFor].map(([filePath, info]) => [filePath, info.what])), relations: data.relations || [],
     getContent: (filePath) => { try { return fileContent(data.repo, data.pr, filePath).content; } catch { return null; } } });
+  // an explanation exists when a decision claims the file or notes mention it; skipped files are covered by their reason
+  const unmentioned = rest.filter((file) => !notes[file.path]).map((file) => file.path);
+  const stale = staleness({ headCommittedAt: pr.meta.headCommittedAt, reviewCommittedAt: options.reviewCommittedAt, unmentioned });
+  const staleHtml = stale.stale ? `<section class="card stale" role="alert"><h2>${t('stale.title')}</h2>
+    ${stale.newerCommit ? `<p>${t('stale.newer', { commit: esc(pr.meta.headCommittedAt), review: esc(options.reviewCommittedAt) })}</p>` : ''}
+    ${unmentioned.length ? `<p>${t('stale.files')}</p><ul>${unmentioned.map((file) => `<li><code>${esc(file)}</code></li>`).join('')}</ul>` : ''}</section>` : '';
+  const sourceKind = ['agent', 'human'].includes(data.author) ? data.author : 'unspecified';
+  const sourceHtml = `<p class="source" data-source="${sourceKind}"><b>${t(`source.${sourceKind}`)}.</b> ${t('source.reminder')}</p>`;
+  const builtAt = (options.builtAt ?? new Date()).toISOString();
   return page(`PR ${data.pr} · ${pr.meta.title}`, `
 <div class="wrap">
   <div class="top"><a href="index.html" class="sub">${t('page.back')}</a>
@@ -489,9 +543,11 @@ function renderReviewPage(data, pr) {
     <div class="meta"><span><b>${esc(data.repo)}</b> #${esc(data.pr)}</span><span>${esc(pr.meta.headRefName)} → ${esc(pr.meta.baseRefName)}</span>
       <span>${t('page.files', { n: pr.files.length })} · <b class="a">+${pr.meta.additions}</b> <b class="d">-${pr.meta.deletions}</b></span>
       <span>${t('page.commits', { n: pr.meta.commits.length })}</span><span>${esc(pr.meta.state)}</span>
+      <span class="build">${t('page.commit', { sha: `<code>${esc(String(pr.meta.headRefOid).slice(0, 7))}</code>` })} · ${t('page.builtAt', { time: `<time datetime="${esc(builtAt)}">${esc(builtAt)}</time>` })}</span>
       </div>${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('page.openPr', { pr: esc(data.pr) })}</a>` : ''}</div>
   <nav class="tabs"><button data-tab="review" class="on">${t('page.tabReview')}</button><button data-tab="graph">${t('page.tabGraph')}</button></nav>
   <div id="tab-review">
+  ${staleHtml}${sourceHtml}
   ${data.summary ? `<p class="lead">${esc(data.summary)}</p>` : ''}
   ${renderGuide(data.guide)}
   ${(data.risks || []).length ? `<section class="card"><h2>${t('page.risks')}</h2><ul>${data.risks.map((risk) => `<li>${esc(risk)}</li>`).join('')}</ul></section>` : ''}
@@ -500,12 +556,13 @@ function renderReviewPage(data, pr) {
     <div class="seg"><button id="mode" aria-pressed="false" title="${t('bar.splitTitle')}">${t('bar.split')}</button><button id="wrap" aria-pressed="false" title="${t('bar.wrapTitle')}">${t('bar.wrap')}</button></div>
     <div class="seg"><button id="expand" title="${t('bar.expandTitle')}">${t('bar.expand')}</button><button id="fold">${t('bar.fold')}</button></div>
     ${pr.meta.url ? `<a class="btnlink" href="${esc(pr.meta.url)}" target="_blank" rel="noopener">${t('bar.prLink', { pr: esc(data.pr) })}</a>` : ''}<button class="primary" id="copy">${t('bar.copy')}</button></div></div>
-  ${decisionsHtml}${restHtml}${skipHtml}
+  ${readFirstHtml}${decisionsHtml}${restHtml}${skipHtml}
   </div>
   <div id="tab-graph" hidden>${graph.html}</div>
 </div>
 ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
   <header><div class="dh"><span class="dt">${t('drawer.title')}</span><code id="dfile"></code></div><div class="dact"><button id="dclear">${t('drawer.clear')}</button><button id="dclose">${t('drawer.close')}</button></div></header>
+  <div id="dconsent" hidden></div>
   <div id="dintro"><p>${t('drawer.intro')}</p><div class="chips"></div></div>
   <div id="dlog" aria-live="polite"></div>
   <footer><textarea id="dinput" rows="2" placeholder="${t('drawer.placeholder')}"></textarea><div class="dsend"><span class="hint">${t('drawer.hint')}</span><button class="primary" id="dsend">${t('drawer.send')}</button></div></footer>
@@ -513,6 +570,7 @@ ${chatEnabled() ? `<aside id="drawer" hidden aria-label="${t('drawer.aria')}">
 <script>window.__I18N__=${JSON.stringify(CLIENT_STRINGS).replace(/</g, '\\u003c')};window.T=(key,vars)=>{let text=window.__I18N__[key]??key;if(typeof text!=='string')return text;for(const name in vars)text=text.split('{'+name+'}').join(vars[name]);return text};</script>
 <script>window.__REVIEW__=${JSON.stringify({ key, total, titles: (data.decisions || []).map((d) => d.title), pr: data.pr, repo: data.repo, sha: pr.meta.headRefOid }).replace(/</g, '\\u003c')};</script>
 <script>${CLIENT_JS}</script>
+<script>${OPEN_HASH_JS}</script>
 <script>${CHAT_JS}</script>
 <script>window.__GRAPH__=${JSON.stringify(graph.json).replace(/</g, '\\u003c')};</script>
 <script>${GRAPH_JS}</script>`, { liveReload: !staticRender });
@@ -536,23 +594,23 @@ function page(title, body, { liveReload = true } = {}) {
 // build the page of one data file (used by check); errors are thrown to the caller
 export function buildOne(name) {
   fs.mkdirSync(SITE, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true });
-  const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
-  checkSchema(data, name);
+  const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8'));
+  checkReviewFile(data, name);
   const outFile = path.join(SITE, name.replace(/\.json$/, '.html'));
-  fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr)));
+  fs.writeFileSync(outFile, renderReview(data, fetchPr(data.repo, data.pr), { reviewCommittedAt: reviewFileTime(name) }));
   return outFile;
 }
 
 export function buildAll({ static: staticMode = false } = {}) {
   fs.mkdirSync(SITE, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true }); fs.mkdirSync(DATA, { recursive: true });
   const entries = [];
-  for (const name of fs.readdirSync(DATA).filter((file) => file.endsWith('.json')).sort()) {
+  for (const name of listDataFiles()) {
     const out = `${name.replace(/\.json$/, '')}.html`;
     try {
-      const data = JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
-      checkSchema(data, name);
+      const data = JSON.parse(fs.readFileSync(dataPathOf(name), 'utf8'));
+      checkReviewFile(data, name);
       const pr = fetchPr(data.repo, data.pr);
-      fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode }));
+      fs.writeFileSync(path.join(SITE, out), renderReview(data, pr, { static: staticMode, reviewCommittedAt: reviewFileTime(name) }));
       entries.push({ href: out, title: pr.meta.title, repo: data.repo, pr: data.pr, files: pr.files.length, add: pr.meta.additions, del: pr.meta.deletions, state: pr.meta.state, key: `${data.repo}#${data.pr}`, total: (data.decisions || []).length });
     } catch (error) { console.error(`! ${name}: ${error.message.split('\n')[0]}`); }
   }
@@ -565,8 +623,9 @@ export function buildAll({ static: staticMode = false } = {}) {
 export function exportPage(repo, number) {
   const data = lookupData(repo, number);
   if (!data) return null;
-  checkSchema(data, `${repo.split('/').at(-1)}-${number}.json`);
-  return renderReview(data, fetchPr(data.repo, data.pr), { static: true });
+  checkReviewFile(data, `${repo.split('/').at(-1)}-${number}.json`);
+  const name = listDataFiles().find((file) => { try { const candidate = JSON.parse(fs.readFileSync(dataPathOf(file), 'utf8')); return candidate.repo === repo && String(candidate.pr) === String(number); } catch { return false; } });
+  return renderReview(data, fetchPr(data.repo, data.pr), { static: true, reviewCommittedAt: name ? reviewFileTime(name) : null });
 }
 
 // ---- scaffold: compact fact sheet for the LLM (cheap to read instead of the whole diff) ----
@@ -586,6 +645,9 @@ export function scaffold(repo, number, options = {}) {
 const GRAPH_JS = fs.readFileSync(path.join(ROOT, 'graph.client.js'), 'utf8');
 const CHAT_JS = fs.readFileSync(path.join(ROOT, 'chat.client.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+
+// Opens the file block a "Read first" link points to (also a skipped file inside its folded list), on click, on a hash change and on load.
+export const OPEN_HASH_JS = `(()=>{const openHash=()=>{const e=location.hash&&document.getElementById(decodeURIComponent(location.hash.slice(1)));if(!e)return;for(let n=e;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;e.scrollIntoView()};addEventListener('hashchange',openHash);document.querySelectorAll('a.goto').forEach(a=>a.addEventListener('click',()=>setTimeout(openHash,0)));openHash()})();`;
 
 const CLIENT_JS = `(()=>{const R=window.__REVIEW__,S=window.localStorage;const g=(k)=>{try{return JSON.parse(S.getItem('rh:'+k))}catch{return null}},s=(k,v)=>{try{S.setItem('rh:'+k,JSON.stringify(v))}catch{}};
 document.querySelectorAll('input[type=checkbox][data-k]').forEach(c=>{c.checked=!!g(c.dataset.k);c.onchange=()=>s(c.dataset.k,c.checked)});

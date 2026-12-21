@@ -7,8 +7,3 @@ realizepr.config.json
 review-hub.config.json
 .review-hub/
 .private-patterns
-
-# OpenSpec tooling (owner only)
-.claude/
-.agents/
-openspec/

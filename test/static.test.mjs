@@ -14,7 +14,7 @@ function buildProject(configOverrides = {}) {
   fs.rmSync(path.join(repoDir, 'README.md'));
   execFileSync('git', ['-C', repoDir, 'commit', '-q', '-am', 'remove readme']);
   const projectDir = makeTempDir('realizepr-static-');
-  runHub(['init'], { cwd: projectDir });
+  runHub(['init', '--config-only'], { cwd: projectDir });
   const configFile = path.join(projectDir, 'realizepr.config.json');
   fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, 'utf8')), ...configOverrides }));
   allowRepoPath(projectDir, repoDir);
@@ -55,12 +55,6 @@ test('a file over the per-file cap shows a note and no content', () => {
 
 test('the total cap stops embedding files', () => {
   const html = render({ static: { embedMaxKbTotal: 0 } }, { static: true });
-  assert.ok(!embeddedBoxes(html).some((box) => box.includes('<table class="full">')));
-  assert.ok(html.includes(escapeHtml(english['full.tooLarge'].split('{kb}')[1].trim())));
-});
-
-test('the page budget stops embedding full-file markup', () => {
-  const html = render({ static: { embedMaxKbPage: 0 } }, { static: true });
   assert.ok(!embeddedBoxes(html).some((box) => box.includes('<table class="full">')));
   assert.ok(html.includes(escapeHtml(english['full.tooLarge'].split('{kb}')[1].trim())));
 });

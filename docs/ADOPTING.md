@@ -5,32 +5,40 @@ One installed copy of realizepr serves any number of repositories. Each project 
 ## 1. Add it to a project (about two minutes)
 
 ```bash
-cd your-project
-realizepr init --language en       # use a built-in code (vi) or your own, see "Language"
+cd your-project                    # a git repository
+realizepr init --language en       # shows the files, asks once, then writes (add --yes in a script)
 realizepr doctor                   # fixes to make are listed with a hint
 ```
 
-`init` creates:
+`init` installs everything by default and does not write anything before you confirm. It prints the list of files it will create or change, notes that the workflow and the hooks run on the machine of everyone who opens PRs or uses AI tools in the repository, and asks once. Answer `n` and nothing is changed. Outside a git repository it stops and writes nothing. On a clean repository the whole install takes well under five minutes.
 
 | Path | Purpose |
 |---|---|
 | `realizepr.config.json` | Settings for this project (language, folders, port, chat). |
 | `.realizepr/data/` | One JSON file per PR. Commit it if you want reviews versioned. |
 | `.realizepr/example-pr.json` | A filled example to copy from. |
-| `.realizepr/.gitignore` | Ignores `site/` and `cache/` (generated). |
+| `.realizepr/.gitignore` | Ignores `site/`, `cache/`, `local.json` and `server.json` (generated or personal). |
+| `.github/workflows/realizepr.yml` | The CI workflow (`--ci` alone installs only this part). |
+| the agent files | The skill, the `AGENTS.md` block and the hooks (`--agent` alone installs only these, see below). |
 
-Then paste the snippet `init` printed into the project's `AGENTS.md` (or `CLAUDE.md`, Copilot instructions, etc.) so an agent creates the review page after it opens a PR:
+`realizepr init --config-only` writes only the config and the local folders: nothing that runs, so it asks nothing and works outside git. It prints a snippet to paste into your `AGENTS.md` so an agent creates the page after it opens a PR (the full install does this for you).
 
-```markdown
-## Review page
-After opening a PR: read AUTHORING.md of realizepr, run `realizepr scaffold <owner/repo> <pr>`,
-fill .realizepr/data/<repo>-<pr>.json, run `realizepr check <owner/repo> <pr>` (must exit 0),
-then `realizepr up` and give the user the page link.
+Without `gh` (or not logged in) the rest is still installed, and the output names what needs it (`open`, `scaffold <owner/repo> <pr>`, the visibility check for public publishers) and how to fix it: install it from https://cli.github.com, then `gh auth login`. When it ends, `init` also reminds you of what chat sends: the code of the PR goes to the AI you choose, only after you agree on the page; turn chat off with `"chat": { "enabled": false }`.
+
+### Update and uninstall
+
+Run `realizepr init` again to update. Each file the tool wrote starts with a `realizepr:managed sha256=...` line (the `AGENTS.md` block sits between `realizepr` markers, the hooks are found by their command). If the hash still matches, the file is ours and is updated; if you edited it, it is kept as it is and the list shows how far it differs (`keep ... +2 -4 lines`). A file from an older version without a marker is kept too, unless it is identical to the current text. To get the current version of a kept file, delete it and run `init` again.
+
+```bash
+realizepr uninstall                # lists the files, hooks and AGENTS.md block, asks once, removes them
+realizepr uninstall --ci           # only the workflow (or --agent for only the agent files)
 ```
+
+`uninstall` removes only what the tool wrote, leaves no hook or workflow behind, and never touches other files: your config, `.realizepr/` data and the rest of your `AGENTS.md` and settings stay. A file you edited stays too, unless you add `--remove-edited`. With `--yes` it does not ask.
 
 ### Agent automation
 
-`realizepr init --agent` (add `--ci` for the workflow) does the pasting for you, for Claude Code, Codex, GitHub Copilot and Antigravity. To set up only some, name them: `realizepr init --agents codex,copilot` (names: `claude`, `codex`, `copilot`, `antigravity`).
+`realizepr init --agent` (the default `init` includes it) does the pasting for you, for Claude Code, Codex, GitHub Copilot and Antigravity. To set up only some, name them: `realizepr init --agents codex,copilot` (names: `claude`, `codex`, `copilot`, `antigravity`).
 
 | Tool | Skill (the steps to write the page) | Reminder right after a PR is opened |
 |---|---|---|
@@ -83,7 +91,30 @@ The per-file drawer calls an external command. The default is the `claude` CLI, 
 "chat": { "enabled": true, "command": "my-llm", "args": ["--system", "{system}", "--model", "{model}"], "model": "small" }
 ```
 
-Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to a chat provider).
+Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to a chat provider). This switch wins over every personal choice: chat is hidden for everyone.
+
+The built-in provider is `claude`. To offer another one, add its CLI as `chat.custom` (`{ "command": "my-ai", "args": [] }`); the picker then lists both. Providers are always called through their CLI; realizepr never stores an API key.
+
+**Consent.** The first time a person asks the AI in a project, the page shows the full command that will run, the provider, the data sent (the content of the file and its diff) and how to turn chat off, and sends nothing until that person agrees. The choice is stored in `.realizepr/local.json`, per person, and is never committed (`realizepr init` adds it to `.realizepr/.gitignore` together with `cache/`, `site/` and `server.json`). If the command in the config changes later, the page asks again. A refusal sends nothing and can be reviewed again from the page.
+
+## Reviewing a PR on your machine
+
+- `realizepr open <pr>` fetches the PR's review file and diff through `gh` (the PR branch is not checked out; your working tree is untouched), builds the page with **your** project's config and plugins, serves it on `127.0.0.1`, prints the address and "Nhấn Ctrl+C để dừng", and opens your browser. Ctrl+C stops the server and removes what it fetched.
+- If a server of the same project is already running (`up` or another `open`), `open` hands it the page, prints its PID and address, and exits; it never stops a server it did not start.
+- `open` stops with a clear message when the PR has no review file (it says how to create one), `gh` is not logged in or has no access, the PR number is not in the repository, or you are outside a project that uses realizepr.
+- `realizepr up` starts the server in the background for agents and automation. It prints `started` or `already running` with the PID, `realizepr status` shows PID, port and project, `realizepr stop` stops exactly that server, and it stops itself after `server.idleMinutes` (default 30) without a request. The state is in `.realizepr/server.json`, which is not committed.
+- The server listens on `127.0.0.1` only and refuses requests with a host or origin outside the allowed list (`allowedOrigins`).
+
+## Usage statistics
+
+`realizepr stats` tells you whether the review pages are being written. It asks `gh` for the PRs created in the last 30 days (500 at most; change them with `--since 2026-12-01` and `--limit 200`) and prints how many PRs there are, how many changed a `*.json` file in your data folder, and the share.
+
+```bash
+realizepr stats
+realizepr stats --since 2026-12-01 --limit 200
+```
+
+It runs one `gh` query, writes nothing and sends nothing: the numbers are computed on your machine. No PRs in the period prints "no data"; reaching the limit prints "result incomplete" and how to narrow the period; `gh` missing or not logged in stops with how to fix it. It measures use only, not whether reviewers understand more.
 
 ## 5. Current limits
 
@@ -92,6 +123,7 @@ Set `"enabled": false` to remove the drawer entirely (no AI, nothing is sent to 
 | Diff source | GitHub PRs through `gh`, or any local git clone (see "Without GitHub"). GitLab/Bitbucket PR metadata is not read; review the branch with the git source instead. |
 | File relations tab | Import arcs are parsed for TypeScript/JavaScript/Vue, Python, Dart and Go. Other languages show the tree and any `relations` you declare by hand. Matching is by path suffix, so a monorepo with two files of the same module path may link the wrong one. |
 | Local server | `realizepr serve` serves pages on 127.0.0.1 only. To share them with a team through CI, see [CI.md](CI.md). |
+| Operating systems | Linux and macOS (Node 20+) are supported and tested in CI. Windows works through WSL only, as experimental (not yet tried). Support is best effort. |
 | Built-in locales | `en`, `vi`. Others are a copy-and-translate away. |
 
 ## 6. Without GitHub (git source)

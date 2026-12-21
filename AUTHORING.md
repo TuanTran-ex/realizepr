@@ -24,6 +24,7 @@ Write in the language your reviewers read (the `language` config only controls t
 ```
 schemaVersion                 1 (data format version; missing means 1)
 repo, pr                      "your-org/your-repo", 65
+author                        "agent" or "human": who wrote this file; the page shows a label (missing: "not specified")
 summary                       2-4 sentences: what the PR does, why, what users see
 risks[]                       easy-to-get-wrong spots + consequence
 verify[]                      what was verified (and what was not)
@@ -37,13 +38,17 @@ guide.checks[]                questions for the reviewer
 guide.outOfScope[]            what the PR does not do / is not verified
 decisions[]                   3-5 decisions (group changes by meaning, not by folder)
   title, why, before, after, ask
-  files[]                     glob or {match, what, look}
+  files[]                     glob or {match, what, look, flag}
                               what = what the file is + what the PR changed (REQUIRED for code files)
                               look = what to watch while reading (optional)
+                              flag = why this file needs a close look (optional); raises it in
+                                     the "Read first" list, see docs/PRIORITY.md
 relations[]                   optional: [fromPath, toPath, "label"] for relations imports cannot show
 skip[]                        {match, reason} files not worth reading (agent ledgers, lockfiles...)
 notes{path: text}             alternative to `what` per file
 ```
+The file is validated against `schema.json` (`realizepr check` names the offending field); unknown fields are kept. The page warns when the file is older than the latest commit or a changed file has no explanation; the warning never fails CI.
+
 Spec/test files need no `what`: the page shows the changed `describe/it` lines.
 
 ## Saving tokens

@@ -14,7 +14,7 @@ Mỗi PR được mô tả bằng một file JSON nhỏ. Công cụ tự lấy d
 
 ```bash
 cd your-project
-realizepr init --language vi   # bỏ --language để dùng tiếng Anh
+realizepr init --language vi   # hiện danh sách file, hỏi một lần; bỏ --language để dùng tiếng Anh
 realizepr doctor               # kiểm tra node, gh, lệnh chat
 realizepr scaffold your-org/your-repo 12
 # điền .realizepr/data/your-repo-12.json (xem AUTHORING.md)
@@ -22,20 +22,24 @@ realizepr check your-org/your-repo 12
 realizepr up                   # http://127.0.0.1:4173/your-repo-12.html
 ```
 
-Khi gói chưa được publish lên npm, hãy chạy `npm link` trong repo này để có lệnh `realizepr`, hoặc gọi `node /path/to/realizepr/bin/hub <command>`.
+Cài lệnh `realizepr` bằng `npm i -g realizepr`. Muốn chạy từ bản clone thì dùng `npm link` trong repo, hoặc gọi `node /path/to/realizepr/bin/hub <command>`.
 
 ## Các lệnh
 
 | Lệnh | Tác dụng |
 |---|---|
-| `init [--language <code>]` | Tạo `realizepr.config.json`, thư mục `.realizepr/` và in một đoạn mẫu để dán vào `AGENTS.md`. |
-| `init --ci` / `init --agent` | Cài thêm workflow CI / skill cho agent, khối trong `AGENTS.md` và hook (Claude Code, Codex, GitHub Copilot; Antigravity chỉ có skill). `--agents <list>` để chọn công cụ. |
+| `init [--yes] [--language <code>]` | Cài tất cả: `realizepr.config.json`, `.realizepr/`, workflow CI và file agent. Hiện danh sách file, hỏi một lần (`--yes` bỏ qua), không ghi gì ngoài git repository. Chạy lại để cập nhật; phần bạn sửa được giữ. |
+| `init --ci` / `init --agent` / `init --config-only` | Chỉ workflow CI / chỉ skill cho agent, khối `AGENTS.md` và hook (Claude Code, Codex, GitHub Copilot; Antigravity chỉ có skill và `AGENTS.md`) / chỉ config và thư mục cục bộ. |
+| `uninstall [--ci\|--agent] [--yes]` | Liệt kê và gỡ workflow, file agent, hook và khối `AGENTS.md`; config và dữ liệu review được giữ. |
 | `guide` | In hướng dẫn viết file dữ liệu (bản tiếng Anh). |
 | `doctor` | Kiểm tra Node, đăng nhập `gh`, lệnh chat và hiện cấu hình đang dùng. |
 | `scaffold <owner/repo> <pr>` | In danh sách file đã đổi và tạo file dữ liệu mẫu. |
 | `scaffold <name> <n> --base <ref> [--head <ref>] [--path <dir>]` | Tương tự cho một nhánh git trên máy, không cần GitHub. |
 | `check <owner/repo> <pr>` | Dựng một trang. Chỉ thoát mã 0 khi mọi file code đều có `what` và thuộc một quyết định. |
 | `build` / `serve [port]` / `up [port]` | Dựng mọi trang / dựng, theo dõi thay đổi và tự tải lại / chạy `serve` ở chế độ nền. |
+| `open <pr>` | Lấy file review và diff của PR qua `gh` (không checkout), dựng trang bằng cấu hình của bạn, chạy server local và mở trình duyệt. Dùng lại server của cùng dự án nếu đang chạy. |
+| `status` / `stop` | Hiện PID, cổng và thời điểm chạy của server nền của dự án này / dừng đúng server đó. |
+| `stats [--since <ngày>] [--limit <n>]` | Đếm PR của 30 ngày gần nhất (tối đa 500) và số PR có trang review, từ một truy vấn `gh`. In ngay trên máy bạn, không gửi gì đi. Báo "không có dữ liệu" khi không có PR, và "kết quả chưa đầy đủ" khi chạm giới hạn. |
 
 ## Cấu hình
 
@@ -79,11 +83,24 @@ Ngăn "Hỏi Claude" trên mỗi file chạy `chat.command` với `chat.args` (`
 
 ## Quyền riêng tư
 
+**Không có telemetry.** Công cụ chỉ ra mạng qua bốn đường: `gh`, lệnh AI bạn cấu hình (sau khi bạn đồng ý trên trang), các bước CI của chính bạn, và cài gói từ npm. Một test sẽ lỗi nếu mã thêm đường khác. Danh sách ở [docs/PRIVACY.md](../PRIVACY.md).
+
 Chỉ chạy realizepr trong repository bạn tin cậy: cấu hình của repository chọn các lệnh (`chat.command`, `plugins`) sẽ chạy trên máy bạn; xem [SECURITY.md](../../SECURITY.md). Server local chỉ lắng nghe trên 127.0.0.1. Server chỉ trả lời host local (hoặc host trong `allowedOrigins`), chỉ nhận yêu cầu chat từ các origin đó và chỉ cho PR có file dữ liệu. Diff được đọc qua `gh`; `scaffold`, `check`, `build` và `serve` không ghi gì lên GitHub. Workflow CI (tuỳ chọn) thì có: nó comment lên pull request và đăng trang theo cách đăng bạn chọn (xem [CI.md](CI.md)). Khi bật chat, diff và nội dung file được gửi tới dịch vụ mà `chat.command` kết nối.
+
+## Nền tảng được hỗ trợ và hỗ trợ cộng đồng
+
+| Nền tảng | Mức |
+|---|---|
+| Linux, Node 20+ | Hỗ trợ. Test chạy trong CI. |
+| macOS, Node 20+ | Hỗ trợ. Test chạy trong CI. |
+| Windows qua WSL | Thử nghiệm: chưa thử (kết quả thử sẽ ghi ở đây). Windows gốc không được hỗ trợ. |
+
+Hỗ trợ theo khả năng (best effort) từ cộng đồng: issue và pull request được đọc, không hứa thời gian trả lời. Xem [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Xem thêm
 
 - [AUTHORING.md](AUTHORING.md): cách viết file dữ liệu (cho người và agent).
+- [PRIORITY.md](PRIORITY.md): file được chấm điểm thế nào cho danh sách "Đọc trước" và cách chỉnh trọng số.
 - [ADOPTING.md](ADOPTING.md): áp dụng realizepr cho dự án khác, giới hạn hiện tại, lộ trình.
 - [CI.md](CI.md): chia sẻ trang review với team qua CI.
 - Bản tiếng Anh: [README.md](../../README.md).

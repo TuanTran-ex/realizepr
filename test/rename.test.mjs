@@ -13,8 +13,9 @@ test('package is named realizepr and exposes the realizepr command', () => {
 });
 
 test('no published file mentions the old name except the allowed spots', () => {
-  const allowed = new Set(['config.mjs', 'src.mjs', 'docs/ADOPTING.md', 'docs/vi/ADOPTING.md', '.gitignore']);
-  const skipped = new Set(['test/rename.test.mjs', 'test/hygiene.test.mjs', 'test/init-agent.test.mjs']);
+  // the CI templates read the legacy config name (review-hub.config.json) from the base branch, like config.mjs does
+  const allowed = new Set(['config.mjs', 'src.mjs', 'docs/ADOPTING.md', 'docs/vi/ADOPTING.md', '.gitignore', 'ci/templates/artifact.yml', 'ci/templates/cloudflare.yml', 'ci/templates/pages.yml']);
+  const skipped = new Set(['test/rename.test.mjs', 'test/hygiene.test.mjs', 'test/init-agent.test.mjs', 'test/init-ci.test.mjs']);
   const offenders = listPublishedFiles().filter((file) => {
     if (file.startsWith('docs/superpowers/') || skipped.has(file)) return false;
     const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
@@ -32,7 +33,7 @@ test('help prints the new command name', () => {
 
 test('init creates realizepr.config.json and .realizepr/data', () => {
   const projectDir = makeTempDir();
-  assert.equal(runHub(['init'], { cwd: projectDir }).status, 0);
+  assert.equal(runHub(['init', '--config-only'], { cwd: projectDir }).status, 0);
   assert.ok(fs.existsSync(path.join(projectDir, 'realizepr.config.json')));
   assert.ok(fs.existsSync(path.join(projectDir, '.realizepr', 'data')));
 });
